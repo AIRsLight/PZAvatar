@@ -1,0 +1,12 @@
+name=PZ Avatar
+id=PZAvatar
+description=Use Unity avatars in Project Zomboid. F8 opens the menu. Requires ZombieBuddy. Viewpoint support is automatic. Avatars are distributed separately.
+poster=poster.png
+icon=icon.png
+require=\ZombieBuddy
+modversion=0.7.0
+versionMin=42.23
+versionMax=42.23
+javaJarFile=media/java/client/PZAvatar-0.7.0.jar
+javaPkgName=bridge
+ZBVersionMin=2.3.4

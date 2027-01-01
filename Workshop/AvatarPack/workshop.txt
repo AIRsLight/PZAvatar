@@ -1,0 +1,5 @@
+version=1
+title=Example Avatar Pack
+description=Avatars for PZ Avatar. Install PZ Avatar and ZombieBuddy on the client and server.
+tags=Build 42
+visibility=private
