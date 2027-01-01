@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -242,11 +241,12 @@ namespace ZedAvatar
         }
         int[] MatchSkeleton(string pack,Transform[] targets)
         {
-            using(var r=new BinaryReader(File.OpenRead(pack))){
+            using(var source=File.OpenRead(pack))
+            using(var r=AvatarCompression.ModelReader(source)){
                 int version=r.ReadInt32();
                 if((version!=0x36415A50 && version!=0x37415A50) || ReadName(r)!=root.name)
                     throw new InvalidDataException("请选择同一角色的 PZA6 或 PZA7 文件。");
-                r.BaseStream.Position+=12;
+                if(r.ReadBytes(12).Length!=12)throw new EndOfStreamException();
                 int count=r.ReadInt32();
                 if(count<1 || count>8192)throw new InvalidDataException("Invalid node count");
                 int[] result=Enumerable.Repeat(-1,targets.Length).ToArray();
@@ -328,6 +328,7 @@ namespace ZedAvatar
             var program=new AvatarExport { descriptor=descriptor, bodyProgram=true };
             program.CollectProgram(plan,report);
             var transforms=Bones().Select(b=>animator.GetBoneTransform(b)).ToArray();
+            var modelKey=AvatarCompression.Verify(pack,false,null);
             var mapping=MatchSkeleton(pack,transforms);
             var rest=transforms.Select(t=>ModelRotation(root,t)).ToArray();
             var hips=Point(transforms[0].position);
@@ -335,8 +336,7 @@ namespace ZedAvatar
             try{
                 using(var dst=new BinaryWriter(new BufferedStream(File.Create(temp),65536))){
                     dst.Write(0x324D5A50);
-                    using(var sha=SHA256.Create())
-                    using(var file=File.OpenRead(pack))dst.Write(sha.ComputeHash(file));
+                    dst.Write(modelKey);
                     foreach(int id in mapping)dst.Write(id);
                     var entries=plan.OrderBy(c=>c.slot==Slot.Action?1:0).ToList();
                     byte[] graph=program.GraphBytes(entries);
@@ -358,6 +358,7 @@ namespace ZedAvatar
                     }
                     report.AppendLine($"Motion clips={entries.Count} frames={total} fingers={mapping.Skip(20).Count(i=>i>=0)}");
                 }
+                CompressOutput(temp,modelKey);
                 if(File.Exists(path))File.Replace(temp,path,null);
                 else File.Move(temp,path);
             }finally{if(File.Exists(temp))File.Delete(temp);}

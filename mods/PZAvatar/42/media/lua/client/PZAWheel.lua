@@ -88,12 +88,16 @@ function Wheel:home()
     self.stack={}
     self.pages={}
     self.dial=nil
+    self.loading=read("loading")
+    self.avatarKey=read("key")
     self.current=read("name")
     self.bits=number("bits")
     local list={}
     for i=1,8 do list[i]=row("","reserved","") end
-    list[1]=row(tr("Settings"),"settings","settings-2")
-    list[2]=row(tr("Expressions"),"expressions","smile")
+    if self.loading=="" then
+        list[1]=row(tr("Settings"),"settings","settings-2")
+        list[2]=row(tr("Expressions"),"expressions","smile")
+    end
     list[8]=row(tr("Avatars"),"library","circle-user-round")
     self:openPage(self.current~="" and self.current or tr("Vanilla"),list)
 end
@@ -399,6 +403,12 @@ function Wheel:drawDial(c,w)
 end
 function Wheel:prerender() end
 function Wheel:render()
+    if self.loading~=read("loading") or self.avatarKey~=read("key") then
+        local failed=self.loading~="" and read("message")~=""
+        self.pressed=nil
+        self:home()
+        if failed then self.error=tr("Error") end
+    end
     local w,c=self.width,self.width/2
     local hit=self:hit(self:getMouseX(),self:getMouseY())
     texture(self,"disc",c,c,w,.94,.025,.055,.075)
@@ -452,7 +462,7 @@ function Wheel:render()
             sub=math.floor(number("paramValue",target.axes[1])*100+.5).."%"
         end
         PZARich.paint(self,target and target.center or self.caption,c,c-11,1,1,1)
-        caption(self,self.error or sub,c,c+w*.091)
+        caption(self,self.error or self.loading~="" and tr("Loading") or sub,c,c+w*.091)
     end
 end
 

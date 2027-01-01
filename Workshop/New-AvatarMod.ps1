@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z][A-Za-z0-9_-]{1,79}$')][string]$ModId,
     [Parameter(Mandatory=$true)][string[]]$Pack,
     [string]$Title=$ModId,
+    [switch]$Compress,
     [string]$Destination=(Join-Path $PSScriptRoot 'Staging')
 )
 $ErrorActionPreference='Stop'
@@ -10,6 +11,10 @@ if($Pack.Count -eq 0){throw 'No avatar packs selected'}
 $dir=Join-Path $Destination $ModId
 if(Test-Path -LiteralPath $dir){throw "Output directory already exists: $dir"}
 $items=[ordered]@{}
+if(!('ZedAvatar.AvatarCompression' -as [type])){
+    Add-Type -Path (Join-Path $PSScriptRoot '..\Unity\Editor\AvatarCompression.cs')
+}
+$keys=@{}
 foreach($file in $Pack){
     $source=Get-Item -LiteralPath $file
     if($source.PSIsContainer -or $source.Extension -ine '.pza' -or $source.Length -lt 32 -or $source.Length -gt 384MB){
@@ -17,24 +22,14 @@ foreach($file in $Pack){
     }
     $name=$source.BaseName
     if($items.Contains("$name.pza")){throw "Duplicate file name: $name"}
-    $stream=[IO.BinaryReader]::new([IO.File]::OpenRead($source.FullName))
-    try{
-        if([Text.Encoding]::ASCII.GetString($stream.ReadBytes(4)) -cnotmatch '^PZA[1-7]$'){throw "Unknown PZA version: $file"}
-    }finally{$stream.Dispose()}
+    $keys[$name]=[ZedAvatar.AvatarCompression]::Verify($source.FullName,$false,$null)
     $items["$name.pza"]=$source.FullName
     $motion=[IO.Path]::ChangeExtension($source.FullName,'.pzam')
     if(!(Test-Path -LiteralPath $motion -PathType Leaf)){
         Write-Warning "No companion motion file for $name. The game will use its default body animation."
         continue
     }
-    $stream=[IO.BinaryReader]::new([IO.File]::OpenRead($motion))
-    try{
-        if($stream.BaseStream.Length -lt 240 -or $stream.BaseStream.Length -gt 27MB -or
-            $stream.ReadInt32() -ne 0x324D5A50 -or
-            [BitConverter]::ToString($stream.ReadBytes(32)).Replace('-','') -ne (Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash){
-            throw "Motion file does not match $name.pza"
-        }
-    }finally{$stream.Dispose()}
+    $null=[ZedAvatar.AvatarCompression]::Verify($motion,$true,$keys[$name])
     $items["$name.pzam"]=$motion
 }
 $mod=Join-Path $dir "Contents\mods\$ModId"
@@ -54,5 +49,11 @@ foreach($item in $items.GetEnumerator()){
     $target=Join-Path $avatars $item.Key
     [IO.File]::Copy($item.Value,$target,$false)
     if((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $item.Value).Hash){throw "Copy verification failed for $target"}
+    if($Compress){
+        $key=$keys[[IO.Path]::GetFileNameWithoutExtension($target)]
+        $motion=[IO.Path]::GetExtension($target) -ieq '.pzam'
+        $size=[ZedAvatar.AvatarCompression]::Compress($target,$motion,$key)
+        Write-Output "$($item.Key) $size bytes"
+    }
 }
 Write-Output "Prepared $($Pack.Count) avatars in $dir. No uploads were made."

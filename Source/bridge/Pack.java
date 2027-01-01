@@ -3,7 +3,6 @@ package bridge;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.nio.channels.FileChannel;
 import java.io.IOException;
 import java.util.*;
 import org.joml.Vector3f;
@@ -72,21 +71,20 @@ final class Pack {
     private final ByteBuffer b;
 
     static Pack load(Path path) throws IOException {
-        long size=Files.size(path);
-        if(size<32 || size>384L*1024*1024) throw new IOException("Invalid pack size "+size);
-        try(var file=FileChannel.open(path,StandardOpenOption.READ)){
-            return new Pack(file.map(FileChannel.MapMode.READ_ONLY,0,size));
-        }
+        return load(path,null);
+    }
+    static Pack load(Path path,String key) throws IOException {
+        return new Pack(PackFile.read(path,false,key));
     }
     static String displayName(Path path,String fallback){
-        try(var input=Files.newInputStream(path)){
-            ByteBuffer header=ByteBuffer.wrap(input.readNBytes(8)).order(ByteOrder.LITTLE_ENDIAN);
-            int version=header.getInt(),n=header.getInt();
-            if((version&0xffffff)!=0x415a50 || n<=0 || n>8192)return fallback;
-            byte[] data=input.readNBytes(n);
+        return displayName(path,fallback,0);
+    }
+    static String displayName(Path path,String fallback,int revision){
+        try{
+            byte[] data=PackFile.nameBytes(path,revision);
             String name=new String(data,StandardCharsets.UTF_8).strip();
-            return data.length==n && !name.isEmpty()?name:fallback;
-        }catch(IOException|BufferUnderflowException ex){return fallback;}
+            return !name.isEmpty()?name:fallback;
+        }catch(IOException ex){return fallback;}
     }
 
     private Pack(ByteBuffer data) throws IOException {

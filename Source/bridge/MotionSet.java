@@ -61,10 +61,7 @@ final class MotionSet {
     }
     static MotionSet read(Pack pack,Path file,String key)throws Exception{
         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return null;
-        long len=Files.size(file);
-        require(len>=240 && len<=27L*1024*1024);
-        byte[] bytes=Files.readAllBytes(file);
-        return new MotionSet(pack,ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN),key);
+        return new MotionSet(pack,PackFile.read(file,true,null).order(ByteOrder.LITTLE_ENDIAN),key);
     }
     static void require(boolean valid)throws IOException{
         if(!valid)throw new IOException("Invalid or mismatched PZM2 motion file");

@@ -10,12 +10,14 @@
 
 ## 下载
 
-| 使用者 | [v0.7.1 发布附件](https://github.com/AIRsLight/PZAvatar/releases/tag/v0.7.1) |
+| 使用者 | [v0.8.0 发布附件](https://github.com/AIRsLight/PZAvatar/releases/tag/v0.8.0) |
 | --- | --- |
-| 玩家和服务器 | [PZAvatar-0.7.1.zip](https://github.com/AIRsLight/PZAvatar/releases/download/v0.7.1/PZAvatar-0.7.1.zip) |
-| Unity 角色作者 | [PZAvatar-0.7.1.unitypackage](https://github.com/AIRsLight/PZAvatar/releases/download/v0.7.1/PZAvatar-0.7.1.unitypackage) |
+| 玩家和服务器 | [PZAvatar-0.8.0.zip](https://github.com/AIRsLight/PZAvatar/releases/download/v0.8.0/PZAvatar-0.8.0.zip) |
+| Unity 角色作者 | [PZAvatar-0.8.0.unitypackage](https://github.com/AIRsLight/PZAvatar/releases/download/v0.8.0/PZAvatar-0.8.0.unitypackage) |
 
 本体和 Unity 插件均不附带角色模型。可单独订阅已授权的角色包，也可在 Unity 中导出自己的角色。没有角色时继续显示原版人物。
+
+**0.8.0** 的 Unity 导出器默认对模型和动作做 Deflate 无损压缩。请先升级游戏端再使用压缩包，已有的未压缩角色可以继续使用。需要给旧版玩家导出时，取消勾选 **Tools → PZ Avatar → Compress exports (Deflate)**。
 
 **F8 → 设置 → VRC Base 移动** 只控制 PZ 运动状态触发的自动动作替换。开启时地坐使用角色的趴姿，关闭时保留游戏原动作。两种设置都支持换装、表情、手动固定姿势和舞蹈。
 

@@ -96,7 +96,16 @@ public final class ProviderWireTest {
             call("OnGameStart");
         }
         void step(){now+=120;call("OnTick");drain();}
-        void use(int i){check(local.command("select",i,0),"select "+i);step();}
+        void use(int i)throws InterruptedException{
+            check(local.command("select",i,0),"select "+i);
+            long limit=System.nanoTime()+15_000_000_000L;
+            while(!local.get("loading",0).isEmpty()){
+                check(System.nanoTime()<limit,"peer load timed out");
+                Thread.sleep(5);
+                local.command("tick",0,0);
+            }
+            step();
+        }
     }
     public static void main(String[] args)throws Exception{
         var work=Files.createTempDirectory(Path.of(args[0]),"peer-");
@@ -108,7 +117,9 @@ public final class ProviderWireTest {
         String auto=ProviderTest.auto;
         ProviderTest.pair(ProviderTest.mod(modsA,"PackA"),auto+"One",p,motion);
         ProviderTest.pair(ProviderTest.mod(modsA,"PackB"),auto+"Another",other,altMotion);
-        ProviderTest.pair(ProviderTest.mod(modsB,"PackA"),auto+"Renamed",p,motion);
+        var peerPack=args.length>6?Path.of(args[6]):p;
+        var peerMotion=args.length>6?Path.of(args[7]):motion;
+        ProviderTest.pair(ProviderTest.mod(modsB,"PackA"),auto+"Renamed",peerPack,peerMotion);
         var relay=new VM();
         relay.eval("""
             function isServer() return true end
@@ -159,6 +170,7 @@ public final class ProviderWireTest {
             b.call("OnDisconnect");
             check(b.local.seen(17).isEmpty(),"disconnect");
         }
-        System.out.println("PASS "+transfers+" PZ packet copies, independent registries, late join, matching and missing mod, late install, outfit, Base, emote, opt-out");
+        System.out.println("PASS "+transfers+" PZ packet copies, independent registries, late join, matching and missing mod, late install, outfit, Base, emote, opt-out"+
+            (args.length>6?", mixed compression":""));
     }
 }

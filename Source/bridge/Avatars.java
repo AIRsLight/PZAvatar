@@ -3,9 +3,8 @@ package bridge;
 import java.io.*;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.*;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.*;
 import zombie.characters.IsoPlayer;
 import zombie.core.opengl.RenderThread;
 import zombie.core.textures.Texture;
@@ -15,7 +14,7 @@ final class Avatars {
     static final class Asset {
         final String key;
         final Pack pack;
-        private Companion bundled;
+        private Sources files;
         final Renderer renderer=new Renderer();
         final Texture[] menu;
         final BitSet missing=new BitSet();
@@ -95,6 +94,18 @@ final class Avatars {
     }
     private record Choice(Path path,String label,String key,String profile,String source,Path bundled){}
     private record Companion(Path file,long size,java.nio.file.attribute.FileTime time,Object fileKey){}
+    private record Sources(Companion model,List<Companion> motions){}
+    private record Load(Choice choice,Sources files,FutureTask<Pack> task){}
+    private static final Map<String,Load> pending=new LinkedHashMap<>();
+    private static final Set<String> failedLoads=new HashSet<>();
+    private static final ThreadPoolExecutor worker=new ThreadPoolExecutor(0,1,20,TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(),task->{
+            var thread=new Thread(task,"PZ Avatar loader");
+            thread.setDaemon(true);
+            return thread;
+        });
+    private static Load running;
+    private static Choice requested;
     private static Companion companion(Path path){
         if(path==null)return null;
         try{
@@ -151,6 +162,8 @@ final class Avatars {
     }
     static synchronized void open(Path dir,ModAvatars mods){
         if(self!=null)save(self);
+        cancelLoads();
+        requested=null;
         folder=dir;
         providers=Objects.requireNonNull(mods);
         hashes.clear();
@@ -181,6 +194,9 @@ final class Avatars {
         System.err.println("[PZA] "+message);
     }
     static synchronized void refresh(){
+        Choice prior=requested;
+        cancelLoads();
+        requested=null;
         catalog.clear(); message="";
         var files=new ArrayList<Path>();
         for(Path dir:new Path[]{folder,folder.resolve("avatars")}){
@@ -203,9 +219,8 @@ final class Avatars {
                 if(revision==7 && !Files.isRegularFile(update,LinkOption.NOFOLLOW_LINKS))
                     update=folder.resolve("revisions").resolve("7").resolve(profile+".pza7");
                 if(!Files.isRegularFile(update,LinkOption.NOFOLLOW_LINKS))continue;
-                try(var in=Files.newInputStream(update)){
-                    if(in.read()==80 && in.read()==90 && in.read()==65 && in.read()=='0'+revision &&
-                            Pack.displayName(file,"").equals(Pack.displayName(update,"?"))){
+                try{
+                    if(Pack.displayName(file,"").equals(Pack.displayName(update,null,revision))){
                         key=indexed(update);
                         active=update;
                         break;
@@ -229,11 +244,12 @@ final class Avatars {
         var expired=new HashSet<Asset>();
         for(var asset:assets.values()){
             var c=available.get(asset.key);
-            if(c==null || !Objects.equals(asset.bundled,companion(c.bundled)))expired.add(asset);
+            if(c==null || !sources(c).equals(asset.files))expired.add(asset);
         }
         remote.values().removeIf(a->expired.contains(a.asset));
         if(self!=null && expired.contains(self.asset)){save(self);self=null;}
         retire();
+        if(prior!=null && available.containsKey(prior.key) && select(catalog.indexOf(available.get(prior.key))))return;
         if(self==null && !selected.equals("none")){
             int choice=-1;
             for(int i=0;i<catalog.size();i++)if(catalog.get(i).profile.equals(selected) ||
@@ -250,7 +266,7 @@ final class Avatars {
         var cached=hashes.get(path);
         if(cached!=null && cached.size==info.size() && info.lastModifiedTime().equals(cached.time) &&
             Objects.equals(cached.fileKey,info.fileKey()))return cached.hash;
-        String hash=fingerprint(path);
+        String hash=PackFile.key(path,true);
         hashes.put(path,new FileStamp(info.size(),info.lastModifiedTime(),info.fileKey(),hash));
         return hash;
     }
@@ -281,15 +297,7 @@ final class Avatars {
         return true;
     }
     static String fingerprint(Path file) throws Exception{
-        long length=Files.size(file);
-        if(length<32||length>384L*1024*1024)throw new IOException("Invalid size "+file.getFileName());
-        var sha=MessageDigest.getInstance("SHA-256");
-        byte[] data=new byte[256*1024];
-        try(InputStream input=Files.newInputStream(file)){
-            int n;
-            while((n=input.read(data))>=0)sha.update(data,0,n);
-        }
-        return HexFormat.of().formatHex(sha.digest());
+        return PackFile.key(file,false);
     }
     static synchronized int count(){return catalog.size();}
     static synchronized boolean broadcast(boolean on){
@@ -308,43 +316,128 @@ final class Avatars {
         for(int i=0;i<count();i++)if(catalog.get(i).key.equals(self.asset.key))return i;
         return -2;
     }
-    private static Asset load(Choice c) throws Exception{
-        Asset asset=assets.get(c.key);
-        if(asset==null){
-            Pack p=Pack.load(c.path);
-            if(!c.key.equals(fingerprint(c.path))){
-                hashes.remove(c.path);
-                throw new IOException("Pack changed, refresh the library");
-            }
-            Path motion=folder.resolve("motions").resolve(c.key+".pzam");
-            Path adjacent=c.path.resolveSibling(c.path.getFileName().toString().replaceFirst("(?i)\\.pza[67]?$",".pzam"));
-            var candidates=new LinkedHashSet<Path>();
-            if(c.source.isEmpty())candidates.add(adjacent);
-            else if(c.bundled!=null)candidates.add(c.bundled);
-            candidates.add(motion);
-            if(c.bundled!=null)candidates.add(c.bundled);
-            for(Path file:candidates)try{
-                p.motions=MotionSet.read(p,file,c.key);
-                if(p.motions!=null)break;
-            }catch(Exception ex){System.err.println("[PZA] Motion file ignored "+file.getFileName()+" "+ex);}
-            assets.put(c.key,asset=new Asset(c.key,p));
-            asset.bundled=companion(c.bundled);
-        }
+    private static Sources sources(Choice c){
+        var files=new LinkedHashSet<Companion>();
+        if(c.source.isEmpty())
+            files.add(companion(c.path.resolveSibling(c.path.getFileName().toString().replaceFirst("(?i)\\.pza[67]?$",".pzam"))));
+        else files.add(companion(c.bundled));
+        files.add(companion(folder.resolve("motions").resolve(c.key+".pzam")));
+        files.add(companion(c.bundled));
+        files.remove(null);
+        return new Sources(companion(c.path),List.copyOf(files));
+    }
+    private static Pack decode(Choice c,Sources files)throws Exception{
+        Pack p=Pack.load(c.path,c.key);
+        for(var motion:files.motions)try{
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            p.motions=MotionSet.read(p,motion.file,c.key);
+            if(p.motions!=null)break;
+        }catch(InterruptedIOException e){throw e;}
+        catch(Exception ex){System.err.println("[PZA] Motion file ignored "+motion.file.getFileName()+" "+ex);}
+        return p;
+    }
+    private static Asset cache(Choice c,Sources files,Pack pack){
+        var asset=new Asset(c.key,pack);
+        asset.files=files;
+        assets.put(c.key,asset);
         return asset;
+    }
+    private static Asset load(Choice c)throws Exception{
+        Asset cached=assets.get(c.key);
+        if(cached!=null || pending.containsKey(c.key))return cached;
+        var files=sources(c);
+        if(files.model==null)throw new IOException("Missing avatar "+c.label);
+        boolean async=PackFile.compressed(c.path);
+        for(var motion:files.motions)if(PackFile.compressed(motion.file))async=true;
+        if(!async)return cache(c,files,decode(c,files));
+        pending.put(c.key,new Load(c,files,new FutureTask<>(()->decode(c,files))));
+        return null;
+    }
+    static synchronized String loading(){return requested==null?"":requested.key;}
+    private static void cancelLoads(){
+        if(running!=null)running.task.cancel(true);
+        pending.clear();failedLoads.clear();running=null;
+    }
+    private static boolean wanted(String key){
+        if(requested!=null && requested.key.equals(key))return true;
+        if(allowed(AVATAR))for(var s:snapshots.values())if(s.key.equals(key))return true;
+        return false;
+    }
+    // Only a single decoded pack can wait for the game thread. Never join a
+    // running task from a tick, a network callback or a renderer.
+    private static void pump(){
+        pending.values().removeIf(job->!wanted(job.choice.key));
+        if(running!=null && !pending.containsKey(running.choice.key)){
+            running.task.cancel(true);running=null;
+        }
+        if(running!=null && running.task.isDone()){
+            Load done=running;
+            running=null;
+            String key=done.choice.key;
+            pending.remove(key);
+            boolean local=requested!=null && requested.key.equals(key);
+            try{
+                Pack p=done.task.get();
+                if(!done.files.equals(sources(done.choice)))throw new IOException("Avatar files changed during loading");
+                Asset asset=cache(done.choice,done.files,p);
+                if(local)activate(asset,requested);
+                // Apply all waiting peers before retiring unused assets. An invalid
+                // snapshot must not evict the freshly decoded pack for the next peer.
+                if(allowed(AVATAR))for(var it=snapshots.entrySet().iterator();it.hasNext();){
+                    var entry=it.next();
+                    Snapshot s=entry.getValue();
+                    if(!s.key.equals(key))continue;
+                    try{
+                        if(!applyRemote(new Actor(asset,entry.getKey(),s.owner),s))it.remove();
+                    }catch(RuntimeException ex){
+                        it.remove();
+                        System.err.println("[PZA] Peer state ignored "+ex);
+                    }
+                }
+            }catch(Exception ex){
+                hashes.remove(done.choice.path);
+                failedLoads.add(key);
+                if(local)problem(ex.getCause() instanceof Exception cause?cause:ex);
+                else System.err.println("[PZA] Peer avatar ignored "+ex);
+            }finally{
+                if(local)requested=null;
+                retire();
+            }
+        }
+        if(running==null && !pending.isEmpty()){
+            running=requested==null?null:pending.get(requested.key);
+            if(running==null)running=pending.values().iterator().next();
+            worker.execute(running.task);
+        }
     }
     static synchronized boolean select(int index){
         if(index< -1 || index>=catalog.size())return false;
+        requested=null;
         try{
-            Actor next=index<0?null:new Actor(load(catalog.get(index)),-1,"",catalog.get(index).profile);
-            if(self!=null)save(self);
-            if(next!=null)restore(next);
-            self=next;selected=self==null?"none":self.profile;
-            message="";
-            try{atomic(folder.resolve("selection.txt"),selected);}catch(IOException e){problem(e);}
-            if(self!=null)System.out.println("[PZA] "+self.asset.pack.name+" loaded, "+self.motion.count()+" body clips, "+self.asset.pack.vertices+" vertices, "+
-                self.asset.pack.joints+" physics links, "+(self.fx==null?0:self.fx.graph.bits)+" sync bits");
-            retire();return true;
+            Choice choice=index<0?null:catalog.get(index);
+            Asset asset=choice==null?null:load(choice);
+            if(choice!=null && asset==null){
+                requested=choice;
+                failedLoads.remove(choice.key);
+                message="";
+                pump();
+                return true;
+            }
+            activate(asset,choice);
+            if(running!=null || !pending.isEmpty())pump();
+            return true;
         }catch(Exception e){problem(e);retire();return false;}
+    }
+    private static void activate(Asset asset,Choice choice){
+        Actor next=asset==null?null:new Actor(asset,-1,"",choice.profile);
+        if(self!=null)save(self);
+        if(next!=null)restore(next);
+        self=next;selected=self==null?"none":self.profile;
+        message="";
+        try{atomic(folder.resolve("selection.txt"),selected);}catch(IOException e){problem(e);}
+        if(self!=null)System.out.println("[PZA] "+self.asset.pack.name+" loaded, "+self.motion.count()+" body clips, "+self.asset.pack.vertices+" vertices, "+
+            self.asset.pack.joints+" physics links, "+(self.fx==null?0:self.fx.graph.bits)+" sync bits");
+        retire();
     }
     static synchronized void reset(){
         if(self==null)return;
@@ -416,19 +509,31 @@ final class Avatars {
         }
         snapshots.values().removeIf(s->flush || now-s.seen>18000000000L);
         if(remote.entrySet().removeIf(e->flush || now-e.getValue().seen>18000000000L))retire();
+        if(running!=null || !pending.isEmpty())pump();
         if(flush){EffectAudio.stopAll();SceneLights.clear(false);}
         else{
             EffectAudio.tick(self,remote.values(),now);
             SceneLights.tick(self,remote.values(),now);
         }
     }
+    private static boolean applyRemote(Actor a,Snapshot s){
+        synchronized(a){
+            if(!Sync.receive(a,s.schema,s.data,s.seen))return false;
+            a.seen=s.seen;
+            if(a.fx!=null)a.fx.evaluate(0);
+            a.motion.resolve(a.fx,s.seen);
+        }
+        remote.put(a.id,a);
+        return true;
+    }
     static synchronized boolean receive(int id,String owner,String key,String schema,String data,long now){
         if(id<0 || id>32767 || owner==null || owner.length()>128 || !Sync.valid(key,schema,data))return false;
         Actor a=remote.get(id);
         if("none".equals(key)){snapshots.remove(id);remote.remove(id);retire();return true;}
         if(snapshots.size()>=128 && !snapshots.containsKey(id))return false;
+        Snapshot state=new Snapshot(owner,key,schema,data,now);
         if(!allowed(AVATAR)){
-            snapshots.put(id,new Snapshot(owner,key,schema,data,now));return true;
+            snapshots.put(id,state);return true;
         }
         if(a!=null && (!a.asset.key.equals(key) || !a.owner.equals(owner))){
             remote.remove(id);snapshots.remove(id);a=null;retire();
@@ -437,19 +542,21 @@ final class Avatars {
             if(a==null){
                 if(remote.size()>=128 && !remote.containsKey(id))return false;
                 for(var c:catalog)if(c.key.equals(key)){
-                    if(!assets.containsKey(key) && assets.size()>=12)break;
-                    a=new Actor(load(c),id,owner);break;
+                    if(failedLoads.contains(key) || !assets.containsKey(key) && !pending.containsKey(key)
+                        && assets.size()+pending.size()>=12)break;
+                    Asset asset=load(c);
+                    if(asset==null){
+                        snapshots.put(id,state);
+                        pump();
+                        return true;
+                    }
+                    a=new Actor(asset,id,owner);break;
                 }
             }
             if(a==null){remote.remove(id);snapshots.remove(id);retire();return false;}
-            synchronized(a){
-                if(!Sync.receive(a,schema,data,now)){retire();return false;}
-                a.seen=now;
-                if(a.fx!=null)a.fx.evaluate(0);
-                a.motion.resolve(a.fx,now);
-            }
-            snapshots.put(id,new Snapshot(owner,key,schema,data,now));
-            remote.put(id,a);retire();return true;
+            if(!applyRemote(a,state)){retire();return false;}
+            snapshots.put(id,state);
+            retire();return true;
         }catch(Exception e){
             if(a==null)remote.remove(id);
             problem(e);retire();return false;

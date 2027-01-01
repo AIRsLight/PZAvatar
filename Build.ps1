@@ -57,6 +57,7 @@ if($Smoke -or $Pack){
     }
 }
 if($Pack){
+    $peerFiles=@()
     & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.Preview $Pack $classes
     if($LASTEXITCODE -ne 0){throw "Preview failed"}
     & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.DisplayTest "$classes\test-home"
@@ -87,6 +88,18 @@ if($Pack){
     }
     if($RigPacks){
         if($MotionDir){
+            $source=Join-Path $MotionDir ([IO.Path]::GetFileNameWithoutExtension($Pack)+'.pzam')
+            if((Test-Path -LiteralPath $source) -and (Split-Path -Parent $Pack) -eq (Resolve-Path -LiteralPath $MotionDir).Path){
+                $fixture=Join-Path $classes 'Workshop'
+                & "$PSScriptRoot\Workshop\New-AvatarMod.ps1" -ModId CompressionCheck -Pack $Pack -Destination $fixture -Compress
+                $folder=Join-Path $fixture 'CompressionCheck\Contents\mods\CompressionCheck\common\media\PZAvatarBridge\avatars'
+                $compressed=Join-Path $folder ([IO.Path]::GetFileName($Pack))
+                & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.CompressionTest $classes $Pack $source $compressed ([IO.Path]::ChangeExtension($compressed,'.pzam'))
+                if($LASTEXITCODE -ne 0){throw "Compressed avatar tests failed"}
+                if($ProviderFixtures -and $ProviderFixtures[0] -eq $Pack -and $ProviderFixtures[1] -eq $source){
+                    $peerFiles=@($compressed,[IO.Path]::ChangeExtension($compressed,'.pzam'))
+                }
+            }
             & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.MotionTest $MotionDir @RigPacks
             if($LASTEXITCODE -ne 0){throw "Body motion tests failed"}
         }
@@ -132,7 +145,7 @@ if($Pack){
             if($ProviderFixtures.Count -ne 4){throw "Expected two pairs of PZA and PZAM files"}
             & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.ProviderTest $classes @ProviderFixtures
             if($LASTEXITCODE -ne 0){throw "Avatar provider tests failed"}
-            & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.ProviderWireTest $classes @ProviderFixtures $lua
+            & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.ProviderWireTest $classes @ProviderFixtures $lua @peerFiles
             if($LASTEXITCODE -ne 0){throw "Provider network tests failed"}
         }
         & $java -cp $cp bridge.LuaTest "$test\ServerFixture.lua" "$lua\shared\PZAProtocol.lua" "$lua\server\PZARelay.lua" "$test\ProtocolTest.lua"

@@ -87,7 +87,7 @@ final class ModAvatars {
         Path pack=safe(s.root,file,false);
         if(pack==null)return null;
         var a=Files.readAttributes(pack,BasicFileAttributes.class,NOFOLLOW_LINKS);
-        if(a.size()<32 || a.size()>384L*1024*1024 || Pack.displayName(pack,null)==null)return null;
+        if(a.size()<32 || a.size()>PackFile.MODEL_LIMIT || Pack.displayName(pack,null)==null)return null;
         String filename=pack.getFileName().toString();
         String name=filename.substring(0,filename.length()-4);
         var motion=safe(s.root,pack.resolveSibling(name+".pzam"),false);

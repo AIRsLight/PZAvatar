@@ -23,7 +23,7 @@ public final class MotionTest {
     private static void rejectBadFiles(Pack pack,Path file,String key)throws Exception{
         Path tmp=Files.createTempFile("pza-invalid-", ".pzam");
         try{
-            byte[] data=Files.readAllBytes(file);
+            byte[] data=PackFile.read(file,true,null).array();
             invalid(pack,tmp,key,Arrays.copyOf(data,data.length-1));
             data[4]^=1;
             invalid(pack,tmp,key,data);
@@ -31,7 +31,7 @@ public final class MotionTest {
             ByteBuffer buffer=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
             buffer.putFloat(data.length-4,Float.NaN);
             invalid(pack,tmp,key,data);
-            data=Files.readAllBytes(file);
+            data=PackFile.read(file,true,null).array();
             buffer=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
             int offset=4+32+COUNT*4;
             int length=buffer.getInt(offset);

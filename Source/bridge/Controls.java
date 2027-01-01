@@ -23,6 +23,7 @@ public final class Controls {
             case "label":return Avatars.label(x);
             case "source":return Avatars.source(x);
             case "message":return Avatars.message;
+            case "loading":return Avatars.loading();
             case "broadcast":return Avatars.broadcast?"1":"0";
             case "safety":return Avatars.allowed(x)?"1":"0";
         }

@@ -13,6 +13,21 @@ namespace ZedAvatar
 {
     public sealed partial class AvatarExport
     {
+        const string CompressMenu="Tools/PZ Avatar/Compress exports (Deflate)";
+        const string CompressPref="PZAvatar.CompressExports";
+        static bool CompressExports=>EditorPrefs.GetBool(CompressPref,true);
+        [MenuItem(CompressMenu)]
+        static void ToggleCompression(){EditorPrefs.SetBool(CompressPref,!CompressExports);}
+        [MenuItem(CompressMenu,true)]
+        static bool CompressionState(){UnityEditor.Menu.SetChecked(CompressMenu,CompressExports);return true;}
+
+        void CompressOutput(string path,byte[] modelKey=null)
+        {
+            if(!CompressExports)return;
+            long raw=new FileInfo(path).Length;
+            long stored=AvatarCompression.Compress(path,modelKey!=null,modelKey);
+            report.AppendLine($"DEFLATE {(modelKey==null?"PZA":"PZAM")} {raw} -> {stored} bytes");
+        }
         [MenuItem("Tools/PZ Avatar/Export selected avatar...")]
         public static void ExportSelected()
         {
@@ -133,7 +148,7 @@ namespace ZedAvatar
         void Run(GameObject selected,string path)
         {
             root=selected.transform;
-            report.AppendLine("PZ Avatar 0.7.1 • "+selected.name);
+            report.AppendLine("PZ Avatar 0.8.0 • "+selected.name);
             Init();
             FindAnimations();
             var renderers = root.GetComponentsInChildren<Renderer>(true).Where(r=>CanEnable(r,r.enabled) && Available(r.transform) && !Helper(r)
@@ -181,6 +196,7 @@ namespace ZedAvatar
                 if (new FileInfo(temp).Length>384L*1024*1024 || totalVertices>2000000 || nodes.Count>8192 ||
                     totalTriangles>3000000 || textures.Count>256 || renderers.Count>1024 || springs.Count>4096 || colliders.Count>1024)
                     throw new Exception("角色超出运行端上限，请先关闭不需要的对象或简化网格。");
+                CompressOutput(temp);
                 BakeMotions(temp,Path.ChangeExtension(path,".pzam"));
                 if(File.Exists(path)) File.Replace(temp,path,null);
                 else File.Move(temp,path);

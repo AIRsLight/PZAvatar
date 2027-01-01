@@ -42,4 +42,8 @@ $build = @{
 
 以上参数都与 `-Pack` 一起使用。生成专项测试包时，把 `Tests/Unity` 对应的 Probe 脚本放入测试工程副本的 Editor 目录。设置 `PZA_SCENE`、`PZA_NAME` 和 `PZA_FIXTURE` 为场景路径、根对象名和输出文件绝对路径，再运行对应的 `EffectProbe.Run`、`MaterialProbe.Run`、`StatusProbe.Run` 或 `AttachmentProbe.Run`。
 
+当 `-Pack` 和同名动作文件都在 `-MotionDir` 下，并提供了 `-RigPacks` 时，构建还会用工坊工具压缩一份副本，验证跨语言解压、混合配对、异步切换和异常输入。建议使用带动作的未压缩角色作为原始测试包。
+
+压缩文件以 ASCII `PZC1` 开头，随后依次存储小端 32 位原始长度、32 字节原始内容 SHA-256 和单段原始 DEFLATE 数据流。模型上限为 384 MiB，动作上限为 27 MiB，均按解压后计算。游戏仅在发现角色时使用头部指纹索引，实际加载还会验证解压后的长度、内容指纹和原有文件结构。
+
 测试通过本机游戏类、真实 OpenGL 和内存中的 PZ 网络表序列化执行。正式服务器、真实双客户端和其他第三方渲染组合需要另行实测。
