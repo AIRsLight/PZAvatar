@@ -117,7 +117,8 @@ final class Rig {
         humanoid.alignShaft(palette,equipment);
         hands.update(equipment,now);
         if(layer!=null && motion!=null)layer.apply(this,drive,now);
-        humanoid.grips(drive,motion!=null && motion.action!=0?equipment&~Hands.SHARED:equipment);
+        boolean ownsArms=motion!=null && (motion.action!=0 || motion.useBase() && motion.slot==MotionSet.PRONE);
+        humanoid.grips(drive,ownsArms?equipment&~Hands.SHARED:equipment);
         // Express the previous frame in the current floating origin, before aligning the camera.
         from.set(previousModel).translateLocal((float)(lastX-ox),(float)(lastY-oy),(float)(lastZ-oz));
         to.set(model);

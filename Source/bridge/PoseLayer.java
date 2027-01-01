@@ -74,7 +74,7 @@ final class PoseLayer {
             if(hasGameStride(drive,now))slot=0;
         }else observed=0;
         int requested=action>0?100+action:slot;
-        boolean interrupt=action==0 && (state.combat || state.blocked);
+        boolean interrupt=action==0 && (state.combat || state.blocked || state.seated);
         if(mode!=requested || interrupt){
             if(mode==0 && changed==0 && requested!=0)captureStock(rig,drive);
             changed=mode<0 || interrupt?0:now;
@@ -111,8 +111,10 @@ final class PoseLayer {
                 for(int i=14;i<BODY;i++)stock(drive,i);
                 for(int i=1;i<14;i++)stock(drive,i);
             }
-            if((rig.equipment&Hands.LEFT)!=0)for(int i=6;i<10;i++)stock(drive,i);
-            if((rig.equipment&Hands.RIGHT)!=0)for(int i=10;i<14;i++)stock(drive,i);
+            if(slot!=PRONE){
+                if((rig.equipment&Hands.LEFT)!=0)for(int i=6;i<10;i++)stock(drive,i);
+                if((rig.equipment&Hands.RIGHT)!=0)for(int i=10;i<14;i++)stock(drive,i);
+            }
         }
         lastHips.set(fromHips).lerp(hips,t);
         for(int i=0;i<BODY;i++){
@@ -126,7 +128,7 @@ final class PoseLayer {
             frame[i].translation(pivot).rotate(current[i]).translate(-r.x,-r.y,-r.z);
         }
         float lift=0;
-        if(action==0 && slot!=JUMP && slot!=FALL && slot!=0 && !gait){
+        if(action==0 && slot!=JUMP && slot!=FALL && slot!=PRONE && slot!=0 && !gait){
             float floor=Float.POSITIVE_INFINITY;
             for(int i=16;i<=19;i+=3)
                 floor=Math.min(floor,frame[i].transformPosition(rest(i),pivot).y-rest(i).y);

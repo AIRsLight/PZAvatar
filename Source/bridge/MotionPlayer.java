@@ -8,7 +8,7 @@ import zombie.characters.IsoPlayer;
 final class MotionPlayer {
     final MotionSet set;
     final MotionBlend selected,locomotion;
-    boolean enabled,combat,blocked,grounded=true;
+    boolean enabled,combat,blocked,seated,grounded=true;
     int action,slot,emote;
     long last,start,airSince,landSince;
     float phase,stride,side,forward,speed,stepScale=1;
@@ -21,12 +21,20 @@ final class MotionPlayer {
     void resolve(Animation fx,long now){
         if(set==null || fx==null)return;
         locomotion.reset();
-        if(useBase() && fx.basePose.size>0 && slot!=LAND && slot!=FALL && slot!=JUMP){
+        if(useBase() && slot==PRONE){
+            // Never normalize the tail of a stand/crouch transition into a seated pose.
+            for(int i=0;i<fx.basePose.size;i++){
+                int id=fx.basePose.active[i];
+                if(set.prone[id] && fx.basePose.weights[id]>.015f)
+                    locomotion.add(id,fx.basePose.progress[id],fx.basePose.weights[id]);
+            }
+        }else if(useBase() && fx.basePose.size>0 && slot!=LAND && slot!=FALL && slot!=JUMP){
             // A stock velocity tree may have an idle sample but no moving samples in the SDK.
             // Do not normalize a residual standing weight into a full-body stand while moving.
             boolean valid=!moving;
             for(int i=0;i<fx.basePose.size;i++){
                 int id=fx.basePose.active[i];
+                if(set.prone[id]){valid=false;break;}
                 Clip clip=set.samples.get(id-1);
                 if(clip!=set.base[STAND] && clip!=set.base[CROUCH] && set.striding[id] && fx.basePose.weights[id]>.015f)
                     valid=true;
@@ -50,6 +58,9 @@ final class MotionPlayer {
         // A custom Action controller may replace the standard SDK clips.
         if(fx.overlay.primary>0 && (next==0 || fx.overlay.rank>=4 && !standard(fx.overlay.primary)))
             selected.take(fx.overlay,fx.overlay.rank);
+        if(selected.primary==0 && automatic() && fx.automatic.primary>0 &&
+            (slot!=PRONE || set.prone[fx.automatic.primary]))
+            selected.take(fx.automatic,fx.automatic.rank);
         action=selected.primary;
         phase=action==0?0:selected.progress[action];
     }
@@ -84,15 +95,25 @@ final class MotionPlayer {
             boolean jump=state.contains("jump") || state.contains("vault");
             combat=p.isAttacking() || p.isAiming() || state.contains("attack") || state.contains("swipe")
                 || state.contains("shove") || state.contains("stomp") || state.contains("aim");
-            blocked=p.getVehicle()!=null || p.isSitOnGround() || p.isSittingOnFurniture() || p.isDead() ||
-                p.isAsleep() || p.isOnFloor() || (p.isClimbing() && !jump) || state.contains("climb") && !jump ||
+            var posture=Builtins.Posture.of(p);
+            boolean ground=posture==Builtins.Posture.GROUND;
+            seated=posture==Builtins.Posture.SEAT;
+            blocked=p.isDead() || p.isAsleep() || p.isOnFloor() && !ground && !seated ||
+                (p.isClimbing() || state.contains("climb")) && !jump ||
                 state.contains("hit") || state.contains("bump") || state.contains("action") ||
                 state.contains("reload") || state.contains("emote") || state.contains("grapple");
 
             boolean moving=p.isMoving() || p.isPlayerMoving() || p.isWalking() ||
                 side*side+forward*forward>(this.moving?.018f:.055f);
-            choose(now,dt,moving,p.isRunning(),p.isSprinting(),p.isSneaking(),jump||p.isFalling());
+            if(ground)groundSit(now);
+            else choose(now,dt,moving,p.isRunning(),p.isSprinting(),p.isSneaking(),jump||p.isFalling());
         }else if(enabled)choose(now,dt,false,false,false,false,false);
+    }
+    void groundSit(long now){
+        moving=false;grounded=true;
+        speed=side=forward=0;
+        airSince=landSince=0;
+        if(slot!=PRONE){slot=PRONE;slotSince=now;}
     }
     void choose(long now,float dt,boolean move,boolean run,boolean sprint,boolean crouch,boolean air){
         if(air && grounded)airSince=now;
@@ -129,5 +150,6 @@ final class MotionPlayer {
         return moving && slot!=JUMP && slot!=FALL?stride:
             clip==null || clip.duration()==0?0:(last-slotSince)*1e-9f/clip.duration();
     }
-    boolean useBase(){return set!=null && enabled && !blocked && !combat;}
+    private boolean automatic(){return set!=null && enabled && !blocked && !combat;}
+    boolean useBase(){return automatic() && !seated;}
 }

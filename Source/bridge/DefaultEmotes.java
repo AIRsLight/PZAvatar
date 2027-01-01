@@ -17,6 +17,7 @@ final class DefaultEmotes {
         for(int j=0;j<COUNT;j++)pose[j]=new Quaternionf();
     }
     void complete(){
+        set.base[PRONE]=prone();
         if(set.base[STAND]==null)return;
         for(int i=1;i<=5;i++)if(set.emote[i]==0){
             float duration=switch(i){case 1->2.4f;case 2->1.25f;case 3->2.2f;case 4->1.6f;default->4;};
@@ -25,13 +26,54 @@ final class DefaultEmotes {
             for(int f=0;f<frames;f++){
                 set.base[STAND].sample(0,pose,hip,temp);
                 animate(i,f/(frames-1f));
-                int k=f*STRIDE;
-                data[k++]=hip.x;data[k++]=hip.y;data[k++]=hip.z;
-                for(var q:pose){data[k++]=q.x;data[k++]=q.y;data[k++]=q.z;data[k++]=q.w;}
+                write(data,f*STRIDE);
             }
             set.samples.add(new Clip("SDK fallback "+i,i==2 || i==4 || i==5,false,0,frames,duration,data));
             set.emote[i]=set.samples.size();
         }
+    }
+    private void write(float[] data,int k){
+        data[k++]=hip.x;data[k++]=hip.y;data[k++]=hip.z;
+        for(var q:pose){data[k++]=q.x;data[k++]=q.y;data[k++]=q.z;data[k++]=q.w;}
+    }
+    boolean lowPose(Clip clip){
+        float height=rest(0).y;
+        if(clip.data()[1]>=-.52f*height)return false;
+        clip.sample(0,pose,hip,temp);
+        if(pivot(5).y>=.68f*height)return false;
+        // A static crawl proxy can expect tracked hands to provide support.
+        // Keep the source clip intact for emotes and all other uses.
+        return clip.frames()>1 || hip.y<-.68f*height || Math.min(pivot(9).y,pivot(13).y)<.15f*height;
+    }
+    private void aim(int id,float x,float y,float z){
+        var axis=rest(id+1).sub(rest(id),new Vector3f());
+        if(axis.lengthSquared()>1e-8f)pose[id].rotationTo(axis.normalize(),new Vector3f(x,y,z).normalize());
+    }
+    // Older packs omit the SDK's zero-duration crawl idle. Support the chest on
+    // both forearms, scaling contact heights from the avatar's own skeleton.
+    private Clip prone(){
+        float h=rest(0).y;
+        hip.set(0,-.87f*h,0);
+        float[] pitch={-1.52f,-1.43f,-1.34f,-1.25f,-.93f,-.54f,-1.32f};
+        for(int j=0;j<6;j++)pose[j].rotationX(pitch[j]);
+        for(int s=0;s<2;s++){
+            int sign=s==0?1:-1,a=7+4*s,leg=14+3*s;
+            pose[a-1].rotationX(pitch[6]);
+            float arm=rest(a).distance(rest(a+1));
+            float down=Builtins.clamp((pivot(a).y-.04f*h)/Math.max(.001f,arm),.15f,.97f);
+            float reach=(float)Math.sqrt(1-down*down);
+            aim(a,sign*.8f*reach,-down,.6f*reach);
+            aim(a+1,-sign*.34f,-.03f,-1);
+            pose[a+2].set(pose[a+1]);
+            float thigh=rest(leg).distance(rest(leg+1));
+            float drop=Builtins.clamp((pivot(leg).y-.052f*h)/Math.max(.001f,thigh),0,.7f);
+            aim(leg,sign*.08f,-drop,(float)Math.sqrt(1-drop*drop));
+            aim(leg+1,-sign*.035f,.018f,1);
+            pose[leg+2].set(pose[leg+1]).rotateX(-.66f).rotateLocalY(sign*.16f);
+        }
+        float[] data=new float[STRIDE];
+        write(data,0);
+        return new Clip("Prone",true,false,0,1,0,data);
     }
     private Vector3f rest(int id){return p.nodes[set.map[id]].rest();}
     private Vector3f pivot(int id){

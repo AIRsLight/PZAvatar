@@ -102,6 +102,51 @@ public final class NativeStrideTest {
             require(travel[i]>.025f,"Frozen gait "+packs[i].name+" slot="+slot);
         return checks;
     }
+    private static void ground(Sequence seq,Pack[] packs,int held){
+        var ids=BodyBinding.of(seq.skin);
+        for(var p:packs){
+            var actor=new Avatars.Actor(new Avatars.Asset("ground",p),-1,"");
+            var m=actor.motion;
+            var fx=actor.fx;
+            var r=new Rig(p,ids,fx);
+            var stock=new Rig(p,ids,fx);
+            r.motion=m;r.equipment=stock.equipment=held;
+            m.forward=3;m.side=.4f;
+            Builtins.Posture.GROUND.apply(fx,true,true,true);
+            for(int f=0;f<52;f++){
+                long now=1_000_000_000L+f*40_000_000L;
+                FloatBuffer pose=seq.at(f/51f);
+                m.enabled=f>=10 && f<38;
+                m.last=now;m.groundSit(now);
+                fx.evaluate(.04f);m.resolve(fx,now);
+                require(m.action==0 && m.slot==PRONE && m.speed==0,"ground triggered a chair or crawl "+p.name);
+                r.update(pose,now);stock.update(pose,now);
+                if(f<10 || f>=43){
+                    for(int j=0;j<BODY;j++){
+                        int id=m.set.map[j];
+                        if(id>=0)require(r.pose[id].equals(stock.pose[id],.00002f),
+                            "Base off changed ground idle "+p.name+" joint="+j+" frame="+f);
+                    }
+                }else if(f>=18 && f<38){
+                    float h=p.nodes[m.set.map[0]].rest().y;
+                    var hips=pos(r,0);var head=pos(r,5);
+                    require(hips.y<h*.48f && head.y<h*.68f && hips.z-head.z>h*.19f,
+                        "not prone "+p.name+" "+hips+" "+head);
+                    require(hips.y<h*.32f || Math.min(pos(r,9).y,pos(r,13).y)<h*.15f,
+                        "unsupported static crawl "+p.name);
+                    for(int j:new int[]{0,5,8,9,12,13,15,16,18,19}){
+                        var pt=pos(r,j);
+                        require(pt.y>-.035f && pt.isFinite(),"submerged "+p.name+" "+j+" "+pt);
+                    }
+                    MotionTest.verify(r);
+                    if(f==37 && held==0)
+                        System.out.printf(Locale.ROOT,"PRONE %s %s hips %.3f head %.3f wrist %.3f%n",
+                            p.name,m.locomotion.primary==0?"fallback":m.set.samples.get(m.locomotion.primary-1).title(),
+                            hips.y,head.y,pos(r,9).y);
+                }
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         JAssImpImporter.Init();
         Path media=Path.of(args[0],"media"),motion=Path.of(args[1]);
@@ -112,12 +157,15 @@ public final class NativeStrideTest {
         int n=0;
         for(String body:new String[]{"FemaleBody","MaleBody"}){
             var skin=IdleMotionTest.skeleton(media.resolve("models_X/Skinned/"+body+".x"));
+            ground(new Sequence(skin,media.resolve("anims_X/Bob/Bob_SitGround_Idle.x")),packs,0);
+            ground(new Sequence(skin,media.resolve("anims_X/Bob/Bob_SitGround_Idle_Rifle.x")),packs,Hands.RIGHT|Hands.LEFT|Hands.SHARED);
             for(int i=0;i<names.length;i++){
                 var seq=new Sequence(skin,media.resolve("anims_X/Bob/Bob_"+names[i]+".x"));
                 n+=run(seq,slots[i],packs,i%2==0?0:Hands.RIGHT);
             }
         }
         require(n>0,"No native strides checked");
+        System.out.println("PASS native ground idle and rifle, Base off/on/off, both skeletons");
         System.out.println("PASS native locomotion, 2 skeletons x 8 cases x "+packs.length+" avatars, "+n+" joint checks and stable grips");
     }
 }

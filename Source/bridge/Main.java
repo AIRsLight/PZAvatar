@@ -24,7 +24,7 @@ public final class Main {
 
     public static void main(String[] args){
         failed=false;
-        System.out.println("[PZA] v0.7.0 PZ Avatar ready");
+        System.out.println("[PZA] v0.7.1 PZ Avatar ready");
         Avatars.open(Path.of(System.getProperty("user.home"),"Zomboid","AvatarBridge"),new ModAvatars(ModAvatars::game));
     }
     public static boolean enabled(){return enabled(-1);}

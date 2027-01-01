@@ -27,16 +27,22 @@ final class Animation {
     private final Builtins builtins=new Builtins();
     int dirty;
     final BitSet useful=new BitSet();
-    final MotionBlend overlay,basePose,layerPose;
+    final MotionBlend overlay,automatic,basePose,layerPose;
+    private final float[] motionRest;
     final PlayerStatus status;
 
     Animation(Pack pack,boolean local){
         this.pack=pack; this.local=local; graph=Objects.requireNonNull(pack.fx);
         overlay=new MotionBlend(pack.motions);
+        automatic=new MotionBlend(pack.motions);
         basePose=new MotionBlend(pack.motions);
         layerPose=new MotionBlend(pack.motions);
         parameters=new float[graph.parameters.length];until=new long[parameters.length];
-        for(int i=0;i<parameters.length;i++)parameters[i]=graph.parameters[i].initial;
+        motionRest=new float[parameters.length];
+        for(int i=0;i<parameters.length;i++){
+            parameters[i]=graph.parameters[i].initial;
+            motionRest[i]=Builtins.motionRest(graph.parameters[i].name);
+        }
         status=new PlayerStatus(graph,parameters,local);
         Builtins.constants(this);
         values=new float[graph.channels.length];defaults=new float[values.length];
@@ -122,20 +128,57 @@ final class Animation {
         }
         set(d.param,v,false);
     }
+    private static boolean matches(Condition c,float v){
+        return switch(c.mode){
+            case 1 -> v>=.5f;
+            case 2 -> v<.5f;
+            case 3 -> v>c.value;
+            case 4 -> v<c.value;
+            case 6 -> Math.abs(v-c.value)<.00001f;
+            case 7 -> Math.abs(v-c.value)>=.00001f;
+            default -> false;
+        };
+    }
     private boolean test(Route r){
-        for(Condition c:r.conditions){
-            float v=parameters[c.param];
-            if(!switch(c.mode){
-                case 1 -> v>=.5f;
-                case 2 -> v<.5f;
-                case 3 -> v>c.value;
-                case 4 -> v<c.value;
-                case 6 -> Math.abs(v-c.value)<.00001f;
-                case 7 -> Math.abs(v-c.value)>=.00001f;
-                default -> false;
-            })return false;
-        }
+        for(Condition c:r.conditions)if(!matches(c,parameters[c.param]))return false;
         return true;
+    }
+    private boolean movement(int index){return index>=0 && !Float.isNaN(motionRest[index]);}
+    private boolean movementTree(int id){
+        if(id<0)return false;
+        Clip c=graph.clips[id];
+        if(c.kind<0)return false;
+        if(c.kind!=4 && (movement(c.x) || c.kind!=0 && movement(c.y)))return true;
+        for(Branch b:c.children)if(c.kind==4 && movement(b.param) || movementTree(b.clip))return true;
+        return false;
+    }
+    // A menu pose can have standing, crouching and prone variants. A selector
+    // with a matching route at rest is a request, even on its other variants.
+    private boolean requestedAtRest(Condition selector,Route[] routes,Layer layer){
+        outer:for(Route r:routes){
+            if(r.to<0 || r.to==layer.entries[0].start || layer.states[r.to].clip<0)continue;
+            boolean same=false;
+            for(Condition c:r.conditions){
+                boolean motion=movement(c.param);
+                if(!matches(c,motion?motionRest[c.param]:parameters[c.param]))continue outer;
+                if(c.param==selector.param && c.mode==selector.mode && c.value==selector.value)same=true;
+            }
+            if(same)return true;
+        }
+        return false;
+    }
+    private enum Trigger { DEFAULT,MOTION,REQUEST }
+    private Trigger trigger(Route r,Route[] routes,Trigger inherited,Layer layer){
+        boolean motion=false,needsMotion=false;
+        Condition selector=null;
+        for(Condition c:r.conditions){
+            if(movement(c.param)){
+                motion=true;
+                if(!matches(c,motionRest[c.param]))needsMotion=true;
+            }else if(!Builtins.is(graph.parameters[c.param].name) && !matches(c,0))selector=c;
+        }
+        if(!motion)return selector==null?inherited:Trigger.REQUEST;
+        return selector==null || needsMotion && !requestedAtRest(selector,routes,layer)?Trigger.MOTION:Trigger.REQUEST;
     }
     private void flag(int i){if(i>=0)useful.set(i);}
     private void requires(Route[] routes){for(Route r:routes)for(Condition c:r.conditions)flag(c.param);}
@@ -157,7 +200,8 @@ final class Animation {
         final Layer layer;
         int current=-1,previous=-1;
         float clock,oldClock,duration,fade;
-        boolean enabled;
+        boolean enabled,auto,oldAuto;
+        Trigger activeTrigger,via;
         final Map<Integer,Float> held=new HashMap<>();
         Track(Layer l){layer=l;}
         void analyze(){
@@ -175,18 +219,26 @@ final class Animation {
             for(Entry e:layer.entries)requires(e.routes);
             requires(layer.any);
         }
-        int resolve(int to){
+        int resolve(int to,Trigger cause){
+            via=cause;
             for(int i=0;to<=-2 && i<16;i++){
                 Entry e=layer.entries[-to-2];
                 to=e.start;
-                for(Route r:e.routes)if(test(r)){to=r.to;break;}
+                for(Route r:e.routes)if(test(r)){
+                    if(bodyController() && via!=null)via=trigger(r,e.routes,via,layer);
+                    to=r.to;break;
+                }
             }
             return to<0?layer.entries[0].start:to;
         }
+        boolean bodyController(){return layer.origin!=0 && layer.origin!=3;}
         float length(State s){return s.clip<0?1:Math.max(1/60f,graph.clips[s.clip].length);}
         void enter(int state,float offset){
             current=state;
             State s=layer.states[state];
+            activeTrigger=via;
+            auto=bodyController() && (via==Trigger.MOTION || via==Trigger.DEFAULT &&
+                (layer.origin==1 || movement(s.time) || movement(s.speedParam) || movementTree(s.clip)));
             clock=offset*length(s);
             if(s.defaults)held.clear();
             for(Driver d:s.drivers)drive(d);
@@ -199,14 +251,14 @@ final class Animation {
                     if(at<before && r.after<1)at++;
                     if(before>at || after<at)continue;
                 }
-                if(test(r) && (r.self || resolve(r.to)!=current))return r;
+                if(test(r) && (r.self || resolve(r.to,null)!=current))return r;
             }
             return null;
         }
         float velocity(State s){return s.speed*(s.speedParam>=0?read(s.speedParam):1);}
         void evaluate(float dt){
             if(!enabled)return;
-            if(current<0)enter(resolve(-2),0);
+            if(current<0)enter(resolve(-2,Trigger.DEFAULT),0);
             State s=layer.states[current];
             float before=clock/length(s);
             clock+=dt*velocity(s);
@@ -217,13 +269,16 @@ final class Animation {
             }
             if(previous<0)for(int hop=0;hop<12;hop++){
                 float after=clock/length(s);
-                Route route=choose(layer.any,before,after);
-                if(route==null)route=choose(s.next,before,after);
+                Route[] routes=layer.any;
+                Route route=choose(routes,before,after);
+                if(route==null){routes=s.next;route=choose(routes,before,after);}
                 if(route==null)break;
-                int target=resolve(route.to);
+                Trigger cause=bodyController()?trigger(route,routes,activeTrigger,layer):Trigger.DEFAULT;
+                int target=resolve(route.to,cause);
+                if(current==target)via=activeTrigger;
                 duration=route.fade*(route.fixedTime?1:length(s));fade=0;
                 boolean self=current==target;
-                if(duration>0){previous=current;oldClock=clock;}
+                if(duration>0){previous=current;oldClock=clock;oldAuto=auto;}
                 enter(target,route.offset);
                 s=layer.states[current];before=clock/length(s);
                 if(previous>=0 || self)break;
@@ -231,10 +286,12 @@ final class Animation {
             if(layer.weight<=0)return;
             if(layer.origin!=0)layerPose.reset();
             float k=previous<0?1:clamp(fade/duration,0,1);
-            if(previous>=0)state(layer.states[previous],oldClock,1-k);
+            if(previous>=0){
+                state(layer.states[previous],oldClock,1-k);
+                if(oldAuto!=auto){publish(oldAuto,previous);layerPose.reset();}
+            }
             state(s,clock,k);
-            if(layer.origin==1)basePose.take(layerPose,1);
-            else if(layer.origin>1 && layerPose.primary>0 && !neutral())overlay.take(layerPose,layer.origin==4?4:layer.origin==2?2:3);
+            publish(auto,current);
             if(!s.defaults)for(var e:held.entrySet())values[e.getKey()]=e.getValue();
             for(int j=0;j<used;j++){
                 int id=touched[j];
@@ -249,8 +306,15 @@ final class Animation {
             }
             used=0;
         }
-        boolean neutral(){
-            if(layer.origin<2)return false;
+        void publish(boolean motion,int state){
+            if(layer.origin==0 || layerPose.primary==0)return;
+            if(layer.origin==1 && motion)basePose.take(layerPose,1);
+            else if(!neutral(state)){
+                var out=motion?automatic:overlay;
+                out.take(layerPose,layer.origin==4?4:layer.origin<=2?2:3);
+            }
+        }
+        boolean neutral(int state){
             // MotionPlayer samples standard emotes from VRCEmote directly. Their
             // outgoing Action states must not take priority over a new menu pose.
             if(layer.origin==4 && pack.motions!=null){
@@ -260,7 +324,7 @@ final class Animation {
             if(entry.clip<0)return false;
             Clip neutral=graph.clips[entry.clip];
             if(neutral.body!=0 && neutral.body==layerPose.primary)return true;
-            return current==layer.entries[0].start && neutral.children.length==0;
+            return state==layer.entries[0].start && neutral.children.length==0;
         }
         void state(State s,float t,float weight){
             if(s.clip<0 || weight<=0)return;
@@ -330,7 +394,7 @@ final class Animation {
         elapsed+=dt;
         System.arraycopy(defaults,0,values,0,values.length);
         Arrays.fill(driven,false);
-        overlay.reset();basePose.reset();
+        overlay.reset();automatic.reset();basePose.reset();
         for(Track track:tracks)track.evaluate(dt);
         for(int i=0;i<active.length;i++)active[i]=graph.active[i]!=0;
         Arrays.fill(masked,false);

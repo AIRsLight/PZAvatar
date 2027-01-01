@@ -11,8 +11,31 @@ final class Builtins {
         "EyeHeightAsMeters","EyeHeightAsPercent","IsAnimatorEnabled","PreviewMode","IsInVR",
         "PZ_Aiming","PZ_Attacking","PZ_Sneaking","PZ_Running","PZ_Sprinting","PZ_Driving","PZ_Dead","PZ_Moving");
     static boolean is(String name){return NAMES.contains(name) || PlayerStatus.is(name);}
+    static float motionRest(String name){
+        return switch(name){
+            case "Upright","Grounded" -> 1;
+            case "VelocityX","VelocityY","VelocityZ","VelocityMagnitude","AngularY","Seated","InStation","AFK",
+                 "PZ_Aiming","PZ_Attacking","PZ_Sneaking","PZ_Running","PZ_Sprinting","PZ_Driving","PZ_Moving" -> 0;
+            default -> Float.NaN;
+        };
+    }
     private float x,y,z,lastAngle,side,vertical,forward,yaw;
     private long time;
+    enum Posture {
+        FREE,SEAT,GROUND;
+        static Posture of(boolean vehicle,boolean furniture,boolean ground){
+            return vehicle || furniture?SEAT:ground?GROUND:FREE;
+        }
+        static Posture of(IsoPlayer p){
+            return of(p.getVehicle()!=null,p.isSittingOnFurniture(),p.isSitOnGround());
+        }
+        void apply(Animation a,boolean airborne,boolean floor,boolean sneak){
+            a.input("Seated",this==SEAT?1:0);
+            a.input("InStation",this==SEAT?1:0);
+            a.input("Grounded",this==GROUND || !airborne?1:0);
+            a.input("Upright",this==SEAT?.52f:this==GROUND || floor?.15f:sneak?.65f:1);
+        }
+    }
     static float clamp(float v,float lo,float hi){return Math.max(lo,Math.min(hi,v));}
     static void constants(Animation a){
         for(String k:NAMES)a.input(k,0);
@@ -41,13 +64,13 @@ final class Builtins {
             yaw+=(clamp(turn,-720,720)-yaw)*blend;
         }
         time=now;x=px;y=py;z=pz;lastAngle=angle;
+        Posture posture=Posture.of(p);
+        // Don't let the smoothed velocity select a crawling clip after sitting down.
+        if(posture==Posture.GROUND)side=vertical=forward=yaw=0;
         a.input("VelocityX",side);a.input("VelocityY",vertical);a.input("VelocityZ",forward);
         a.input("VelocityMagnitude",(float)Math.sqrt(side*side+vertical*vertical+forward*forward));
         a.input("AngularY",yaw);
-        boolean seated=p.getVehicle()!=null||p.isSitOnGround()||p.isSittingOnFurniture();
-        a.input("Seated",seated?1:0);a.input("InStation",seated?1:0);
-        a.input("Grounded",p.isFalling()||p.isClimbing()?0:1);
-        a.input("Upright",p.isOnFloor()?.15f:seated?.52f:p.isSneaking()?.65f:1);
+        posture.apply(a,p.isFalling()||p.isClimbing(),p.isOnFloor(),p.isSneaking());
         a.input("AFK",p.isAsleep()?1:0);a.input("MuteSelf",p.isVoiceMute?1:0);
         boolean speaking=p.isSpeaking() && !p.isVoiceMute;
         a.input("Voice",speaking?.65f:0);a.input("Viseme",speaking?10+(int)(now/145000000L%5):0);

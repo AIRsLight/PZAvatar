@@ -12,7 +12,7 @@ import org.joml.Vector3f;
 /** Optional Unity Humanoid samples, bound to the source pack by content and node identity. */
 final class MotionSet {
     static final int ACTION=0,STAND=1,WALK=2,RUN=3,SPRINT=4,BACK=5,LEFT=6,RIGHT=7,CROUCH=8,
-        SNEAK=9,JUMP=10,FALL=11,LAND=12,RUN_BACK=13,RUN_LEFT=14,RUN_RIGHT=15;
+        SNEAK=9,JUMP=10,FALL=11,LAND=12,RUN_BACK=13,RUN_LEFT=14,RUN_RIGHT=15,PRONE=16;
     static final int BODY=20,COUNT=50,STRIDE=3+COUNT*4;
     static final String[] NAMES={"Pelvis","Spine","Spine1","Spine1","Neck","Head",
         "L_Clavicle","L_UpperArm","L_Forearm","L_Hand","R_Clavicle","R_UpperArm","R_Forearm","R_Hand",
@@ -47,10 +47,11 @@ final class MotionSet {
         private Quaternionf read(Quaternionf q,int k){return q.set(data[k],data[k+1],data[k+2],data[k+3]);}
     }
     final int[] map=new int[COUNT],parents=new int[COUNT],fingers=new int[30];
-    final Clip[] base=new Clip[16];
+    // PRONE is a runtime fallback. Authored prone poses stay in the PZM2 controller graph.
+    final Clip[] base=new Clip[PRONE+1];
     final List<Clip> samples=new ArrayList<>();
     final int[] emote=new int[17];
-    final boolean[] striding;
+    final boolean[] striding,prone;
     static final class Program {
         public FxGraph.Parameter[] parameters;
         public FxGraph.Channel[] channels;
@@ -103,7 +104,7 @@ final class MotionSet {
         require(n>=0 && n<=175);
         for(int i=0;i<n;i++){
             int slot=in.get()&255;
-            require(slot<base.length && (slot==ACTION?++actions<=160:base[slot]==null));
+            require(slot<PRONE && (slot==ACTION?++actions<=160:base[slot]==null));
             int length=in.getInt();
             require(length>=1 && length<=256);
             byte[] title=new byte[length];in.get(title);
@@ -133,9 +134,14 @@ final class MotionSet {
         }
         require(!in.hasRemaining());
         FxGraph merged=MotionLink.connect(pack,this,program);
-        new DefaultEmotes(pack,this).complete();
+        var defaults=new DefaultEmotes(pack,this);
+        defaults.complete();
         striding=new boolean[samples.size()+1];
-        for(int i=0;i<samples.size();i++)striding[i+1]=samples.get(i).strides();
+        prone=new boolean[striding.length];
+        for(int i=0;i<samples.size();i++){
+            striding[i+1]=samples.get(i).strides();
+            prone[i+1]=defaults.lowPose(samples.get(i));
+        }
         for(int slot=WALK;slot<base.length;slot++)
             if(movingSlot(slot) && base[slot]!=null && !base[slot].strides())base[slot]=null;
         pack.fx=merged;

@@ -36,7 +36,7 @@ $build = @{
 | --- | --- |
 | `-Pack` | 传入测试角色的绝对路径，执行启动测试、OpenGL 预览、光照、物理帧率、骨盆、Lua 和协议检查。图像阈值按 Sophina 4 测试包校准 |
 | `-SophinaTests` | 增加依赖此测试包参数名的菜单、透明、物品栏、多人和网络检查。可再传 `-LegacyPack` 指向无 FX 的老包 |
-| `-RigPacks` | 多个正式导出文件。配合 `-MotionDir` 和 `-IdleTests` 检查动作、原生待机、握持和旋转时的挂点 |
+| `-RigPacks` | 多个正式导出文件。配合 `-MotionDir` 和 `-IdleTests` 检查强制动作、自动替换、原生待机、空手与持枪地坐、握持和旋转时的挂点 |
 | `-ProviderFixtures` | 依次传入两套测试角色的模型和动作，例如 `@('D:\Test\sophina.pza','D:\Test\sophina.pzam','D:\Test\airSport.pza','D:\Test\airSport.pzam')`。验证独立资源包、Lua 注册和两个客户端之间的互见与缺包回退 |
 | `-EffectFixture`、`-MaterialFixture`、`-StatusFixtures`、`-AttachmentPacks` | 分别验证组件效果、材质、状态参数和 MA Bone Proxy。后两项接收数组 |
 

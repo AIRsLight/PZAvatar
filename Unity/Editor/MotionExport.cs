@@ -48,8 +48,9 @@ namespace ZedAvatar
                 if(!b.Any(x=>x.type==typeof(Animator) && (x.propertyName.StartsWith("Root") ||
                     x.propertyName.Contains("Spine") || x.propertyName.Contains("Arm") ||
                     x.propertyName.Contains("Leg") || x.propertyName.Contains("Chest"))))return;
+                bool crawlStep=key.Contains("crawl") && !key.Contains("idle") && !key.Contains("still");
                 if(clip.length<.06f && key.StartsWith("proxy_") && (key.Contains("walk") ||
-                    key.Contains("strafe") || key.Contains("run") || key.Contains("sprint") || key.Contains("crawl")))return;
+                    key.Contains("strafe") || key.Contains("run") || key.Contains("sprint") || crawlStep))return;
                 if(key.Contains("tpose") || key.Contains("ikpose"))return;
                 output.length=Mathf.Max(clip.length,1f/60);
                 output.loop=clip.isLooping;
@@ -184,6 +185,8 @@ namespace ZedAvatar
                     return;
                 }
                 Slot? slot=null;
+                // CollectProgram keeps the stationary prone leaf in its original
+                // blend tree. Do not reuse its (0,0) velocity as the standing slot.
                 if(state.Contains("prone") || state.Contains("crawl"))return;
                 if(state.Contains("land") || key.Contains("landing"))slot=Slot.Land;
                 else if(state.Contains("hop") || state.EndsWith("/jump") || key.Contains("jump"))slot=Slot.Jump;

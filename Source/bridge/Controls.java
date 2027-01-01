@@ -106,7 +106,8 @@ public final class Controls {
         synchronized(a){
             var fx=a.fx;
             if("base".equals(action) && a.motion.set!=null && (v==0 || v==1)){
-                a.motion.enabled=v==1;fx.dirty++;Avatars.save(a);return true;
+                a.motion.enabled=v==1;a.motion.resolve(fx,now);
+                fx.dirty++;Avatars.save(a);return true;
             }
             if("clear".equals(action)){
                 a.quick[0]=a.quick[1]=-1;fx.dirty++;Avatars.save(a);return true;

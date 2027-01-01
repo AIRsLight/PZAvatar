@@ -202,6 +202,100 @@ public final class MotionTest {
         m.resolve(fx,now);
         require(!m.useBase() && m.locomotion.size==0,"Base disabled");
     }
+    private static FxGraph.Layer testLayer(int origin,int clip,int input,int mode){
+        var test=new FxGraph.Condition();test.param=input;test.mode=mode;
+        var route=new FxGraph.Route();route.to=1;route.conditions=new FxGraph.Condition[]{test};
+        var layer=new FxGraph.Layer();
+        layer.origin=origin;layer.weight=1;
+        layer.any=new FxGraph.Route[]{route};
+        layer.entries=new FxGraph.Entry[]{new FxGraph.Entry()};
+        layer.entries[0].routes=new FxGraph.Route[0];
+        layer.states=new FxGraph.State[2];
+        for(int i=0;i<2;i++){
+            var s=layer.states[i]=new FxGraph.State();
+            s.clip=i==0?-1:clip;s.time=s.speedParam=-1;s.speed=1;s.defaults=true;
+            s.next=new FxGraph.Route[0];s.drivers=new FxGraph.Driver[0];
+        }
+        return layer;
+    }
+    private static void checkForcedFX(Avatars.Asset asset){
+        var g=asset.pack.fx;
+        var layers=g.layers;var clips=g.clips;var channels=g.channels;
+        try{
+            int seat=g.byName.get("Seated"),ground=g.byName.get("Grounded");
+            int n=clips.length;
+            g.clips=Arrays.copyOf(clips,n+3);
+            g.channels=Arrays.copyOf(channels,channels.length+1);
+            var channel=g.channels[channels.length]=new FxGraph.Channel();channel.kind="morph";
+            for(int i=0;i<3;i++){
+                var clip=g.clips[n+i]=new FxGraph.Clip();
+                clip.kind=-1;clip.length=1;clip.loop=true;
+                clip.children=new FxGraph.Branch[0];clip.curves=new FxGraph.Curve[0];
+                if(i<2)clip.body=i+1;
+                else{
+                    var curve=new FxGraph.Curve();curve.channel=channels.length;curve.keys=new float[]{0,80};
+                    clip.curves=new FxGraph.Curve[]{curve};
+                }
+            }
+            g.layers=new FxGraph.Layer[]{testLayer(0,n+2,seat,1),testLayer(3,n+1,seat,1),
+                testLayer(2,n,ground,1)};
+            var actor=new Avatars.Actor(asset,-1,"");var m=actor.motion;var fx=actor.fx;
+            require(fx.automatic.primary==1 && fx.overlay.primary==0,"inverse movement trigger");
+            fx.input("Seated",1);fx.evaluate(0);
+            for(int i=1;i<=80;i++){
+                m.enabled=(i/5)%2==0;m.combat=(i/10)%2==0;
+                fx.evaluate(.05f);m.resolve(fx,1_000_000_000L+i*50_000_000L);
+                require(m.action==2 && Math.abs(m.phase-i*.05f)<.00001f,"FX body lost phase "+i);
+                require(fx.get("Seated")==1 && fx.values[channels.length]==80,"FX curve lost game state");
+            }
+            System.out.println("PASS: FX curves and forced body loop during Base and combat changes");
+        }finally{
+            g.layers=layers;g.clips=clips;g.channels=channels;
+        }
+    }
+    private static void checkSeating(Avatars.Asset asset){
+        var a=new Avatars.Actor(asset,-1,"");
+        var b=new Avatars.Actor(asset,2,"peer");
+        var fx=a.fx;var m=a.motion;
+        var seat=Builtins.Posture.of(false,true,true);
+        require(seat==Builtins.Posture.SEAT && Builtins.Posture.of(true,false,true)==seat,"seat precedence");
+        require(Builtins.Posture.of(false,false,true)==Builtins.Posture.GROUND,"ground mapping");
+        long now=1_000_000_000L;
+        for(var actor:new Avatars.Actor[]{a,b}){
+            actor.motion.seated=true;
+            seat.apply(actor.fx,false,true,false);
+            for(int f=0;f<16;f++)actor.fx.evaluate(.05f);
+            require(actor.fx.get("Seated")==1 && actor.fx.get("Upright")==.52f,"seat inputs");
+        }
+        for(boolean on:new boolean[]{false,true,false,true,false}){
+            m.enabled=on;
+            m.resolve(fx,now);
+            var wire=Sync.state(a).split(":");
+            require(Sync.receive(b,wire[1],wire[2],now),"seat sync");
+            b.fx.evaluate(0);b.motion.resolve(b.fx,now);
+            require(m.action==(on?fx.automatic.primary:0) && m.action==b.motion.action,"seat switch "+asset.pack.name);
+            require(b.motion.enabled==on && fx.get("Seated")==1 && b.fx.get("Seated")==1,"lost game state");
+            if(on && fx.automatic.primary>0){
+                m.combat=true;m.resolve(fx,now);
+                require(m.action==0,"automatic seat overrode combat");
+                m.combat=false;
+                m.blocked=true;m.resolve(fx,now);
+                require(m.action==0,"automatic seat overrode a PZ interruption");
+                m.blocked=false;
+            }
+            now+=70_000_000;
+        }
+        m.seated=false;
+        Builtins.Posture.GROUND.apply(fx,true,false,true);
+        if(fx.graph.byName.containsKey("InStation"))require(fx.get("InStation")==0,"ground was in station");
+        require(fx.get("Seated")==0 && fx.get("Upright")==.15f && fx.get("Grounded")==1,"ground inputs");
+        m.enabled=true;
+        for(int i=0;i<24;i++){
+            m.groundSit(now);fx.evaluate(.05f);m.resolve(fx,now+=50_000_000);
+            require(m.action==0 || m.set.prone[m.action],"chair transition at frame "+i+" "+asset.pack.name);
+        }
+        require(m.action==0 && m.useBase() && m.slot==PRONE,"chair persisted "+asset.pack.name);
+    }
     private static void checkBudget(Avatars.Asset asset){
         var g=asset.pack.fx;
         int marker=g.byName.get("VRCEmote");
@@ -259,6 +353,8 @@ public final class MotionTest {
             checkMovement(actor.asset);
             checkSteps(actor.asset,ids,bone);
             checkLoop(actor.asset);
+            checkSeating(actor.asset);
+            if(n==1)checkForcedFX(actor.asset);
             if(n==1)checkBudget(actor.asset);
             var peer=new Avatars.Actor(actor.asset,7,"Test");
             var r=new Rig(pack,ids,null);
@@ -305,6 +401,7 @@ public final class MotionTest {
             fx.set(marker,0,false);
             for(int i=0;i<25;i++){fx.evaluate(.1f);player.resolve(fx,now+=100_000_000L);}
             require(player.action==0,"stuck default emote "+player.action+" "+player.manual());
+            player.combat=false;
             int pose=fx.graph.byName.getOrDefault("CC2/Locomotion/Pose",-1);
             int seat=fx.graph.byName.getOrDefault("CC2/Locomotion/SitPose",-1);
             if(pose>=0 && seat>=0){
@@ -321,6 +418,13 @@ public final class MotionTest {
                             r.update(bone,now);verify(r);trials++;
                         }
                         require(player.action>0,"ABT "+pack.name+" k="+k+" id="+id);
+                        int selected=player.action;
+                        player.enabled=false;
+                        player.resolve(fx,now);
+                        require(player.action==(k==0?selected:0),"manual/automatic override "+pack.name+" "+k+" "+id);
+                        player.enabled=true;
+                        player.resolve(fx,now);
+                        require(player.action==selected,"override not restored");
                         if(k==0 && id==1){
                             int height=fx.graph.byName.get("CC2/Locomotion/HeightChange");
                             float[] y=new float[3];
@@ -332,6 +436,17 @@ public final class MotionTest {
                             require(y[0]<y[1] && y[1]<y[2] && Math.abs(y[1]-(y[0]+y[2])*.5f)<.003f,
                                 "height scrub "+pack.name+" "+Arrays.toString(y));
                             fx.set(height,0,false);
+                            player.enabled=false;
+                            for(float upright:new float[]{.65f,.15f,1}){
+                                fx.input("Upright",upright);
+                                for(int j=0;j<6;j++){
+                                    fx.evaluate(.05f);
+                                    player.resolve(fx,now+=50_000_000L);
+                                }
+                                require(player.action!=0 && fx.overlay.primary==player.action,
+                                    "lost menu pose at Upright="+upright+" "+pack.name);
+                            }
+                            player.enabled=true;
                         }
                         cases++;actions++;
                     }
