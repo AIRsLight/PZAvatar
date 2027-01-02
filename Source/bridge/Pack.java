@@ -57,6 +57,15 @@ final class Pack {
     final String name;
     final Vector3f eye;
     final Node[] nodes;
+    private final String[] drivers;
+    boolean fits(Map<String,Integer> indices,int count){
+        if(indices==null || count<1 || count>512)return false;
+        for(String key:drivers){
+            Integer id=indices.get(key);
+            if(id==null || id<0 || id>=count)return false;
+        }
+        return true;
+    }
     final Shape[] shapes;
     final Link[] links;
     final Mesh[] meshes;
@@ -110,6 +119,7 @@ final class Pack {
             }
             nodes[i]=new Node(parent,label,rest,driver);
         }
+        drivers=Arrays.stream(nodes).map(Node::driver).filter(s->s.startsWith("Bip01_")).distinct().toArray(String[]::new);
         shapes=new Shape[num(0,1024)];
         for(int i=0;i<shapes.length;i++) shapes[i]=new Shape(bone(),vec(),vec(),positive(),b.get()!=0,v2?num(0,2):1);
         links=new Link[nodes.length];

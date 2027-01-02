@@ -1,0 +1,80 @@
+[h1]PZ Avatar[/h1]
+在《僵尸毁灭工程》中使用你的 VRChat Avatar。按 [b]F8[/b] 打开轮盘，切换角色、换装或播放动作。你可以在按键绑定中更改默认快捷键。右上角可以进入 Avatar 自带的菜单。
+
+[b]本模组是框架，不含角色。[/b] 你可以从 Unity 导出自己的 Avatar，或订阅独立角色包，例如 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3868013545]Shinano[/url]。
+
+[h2]开始使用[/h2]
+[olist]
+[*]适用于 Build 42.23。安装 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3619862853]ZombieBuddy[/url] 2.3.4 或更高版本及其加载器。
+[*]启用 PZ Avatar，完全重启游戏，按 ZombieBuddy 提示核对 Java 模组。原版等距视角可直接使用，第一人称和第三人称需另装 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809306528]Viewpoint[/url]。
+[*]进入游戏，按 [b]F8 → 切换 Avatar[/b] 选择角色。新角色还没出现时，点击「刷新列表」。
+[/olist]
+
+[h2]支持的功能[/h2]
+[list]
+[*][b]角色与外观[/b]　Unity 导出、Modular Avatar 编译、物理骨骼、lilToon 材质适配、动态光照和分部位染血。
+[*][b]动画与特效[/b]　部件开关、材质切换、形态键、姿势和舞蹈。支持角色光源、音效和部分粒子效果。
+[*][b]多人游戏[/b]　服务器和客户端需启用同一版本的 PZ Avatar。双方开启「同步外观」并安装相同的角色包即可互相看到。游戏只同步角色标识和参数，参数上限为 256 位。可在 [b]设置 → 多人安全[/b] 中分别关闭其他玩家的外观、动画、光源、粒子或音效。
+[/list]
+
+[h2]如何导出 Avatar？[/h2]
+[olist]
+[*]从 [url=https://github.com/AIRsLight/PZAvatar/releases]GitHub Releases[/url] 下载 .unitypackage，导入角色的 Unity 工程。使用 Modular Avatar 时，请确保 NDMF 能正常编译。
+[*]在场景中选中带 Humanoid Animator 的 Avatar 根对象，执行 [b]Tools → PZ Avatar → Export selected avatar...[/b] 并选择保存位置。
+[*]将同名的 .pza 模型和 .pzam 动作文件放进 [b]%USERPROFILE%\Zomboid\AvatarBridge\avatars[/b]，回到游戏刷新列表。
+[/olist]
+[b]提示[/b]　本模组不支持 VR 交互和依赖 VRChat 客户端的插件。建议先复制一份 Avatar，再从副本中移除这些功能，保留外观和动画需要的对象。
+
+[h2]用角色状态驱动动画[/h2]
+用法和 VRChat 的手势参数类似。在 Unity 的 Animator Controller 中添加下表里的同名参数，注意大小写。无需加入 Expression Parameters，也不占用 256 位同步预算。
+
+例如，在 FX 层添加 Float 类型的 [b]PZ_Panic[/b]，把它设为 1D Blend Tree 的参数。阈值 0 放平静表情，阈值 1 放惊恐表情，角色越恐慌，表情就越明显。
+
+[h3]角色状态 · 仅本地[/h3]
+这 19 项只读取你自己角色的状态。其他玩家的对应值为 0 或 false。每项可按需要选择一种类型。
+[list]
+[*][b]Float[/b]　0 到 1 的强度，适合渐变。下表列出游戏数值的换算方式。
+[*][b]Int[/b]　状态图标等级，范围为 0 到 4。0 表示没有该图标。
+[*][b]Bool[/b]　状态图标出现时为 true，消失时为 false。
+[/list]
+[table]
+[tr][th]参数名[/th][th]角色状态[/th][th]Float 取值[/th][/tr]
+[tr][td]PZ_Panic[/td][td]恐慌[/td][td]Panic ÷ 100[/td][/tr]
+[tr][td]PZ_Sadness[/td][td]悲伤[/td][td]Unhappiness ÷ 100[/td][/tr]
+[tr][td]PZ_Stress[/td][td]压力[/td][td]Stress[/td][/tr]
+[tr][td]PZ_Pain[/td][td]疼痛[/td][td]Pain ÷ 100[/td][/tr]
+[tr][td]PZ_Boredom[/td][td]无聊[/td][td]Boredom ÷ 100[/td][/tr]
+[tr][td]PZ_Anger[/td][td]愤怒[/td][td]Anger[/td][/tr]
+[tr][td]PZ_Fatigue[/td][td]困倦[/td][td]Fatigue[/td][/tr]
+[tr][td]PZ_Exhaustion[/td][td]体力耗尽[/td][td]1 − Endurance[/td][/tr]
+[tr][td]PZ_Hunger[/td][td]饥饿[/td][td]Hunger[/td][/tr]
+[tr][td]PZ_Thirst[/td][td]口渴[/td][td]Thirst[/td][/tr]
+[tr][td]PZ_Wetness[/td][td]潮湿[/td][td]Wetness ÷ 100[/td][/tr]
+[tr][td]PZ_Drunk[/td][td]醉酒[/td][td]Intoxication ÷ 100[/td][/tr]
+[tr][td]PZ_Discomfort[/td][td]不适[/td][td]Discomfort ÷ 100[/td][/tr]
+[tr][td]PZ_Bleeding[/td][td]流血[/td][td]图标等级 ÷ 4[/td][/tr]
+[tr][td]PZ_Injury[/td][td]受伤[/td][td]图标等级 ÷ 4[/td][/tr]
+[tr][td]PZ_Sickness[/td][td]生病[/td][td]图标等级 ÷ 4[/td][/tr]
+[tr][td]PZ_Cold[/td][td]体温过低[/td][td]图标等级 ÷ 4[/td][/tr]
+[tr][td]PZ_Heat[/td][td]体温过高[/td][td]图标等级 ÷ 4[/td][/tr]
+[tr][td]PZ_HeavyLoad[/td][td]负重过高[/td][td]图标等级 ÷ 4[/td][/tr]
+[/table]
+
+[h3]动作与行为 · Bool[/h3]
+这 8 项由游戏直接提供。联机时，每个客户端根据自己能读取到的玩家动作判断。
+[table]
+[tr][th]参数名[/th][th]为 true 时[/th][/tr]
+[tr][td]PZ_Aiming[/td][td]正在瞄准[/td][/tr]
+[tr][td]PZ_Attacking[/td][td]正在攻击[/td][/tr]
+[tr][td]PZ_Sneaking[/td][td]正在潜行[/td][/tr]
+[tr][td]PZ_Running[/td][td]正在跑步[/td][/tr]
+[tr][td]PZ_Sprinting[/td][td]正在冲刺[/td][/tr]
+[tr][td]PZ_Driving[/td][td]正在驾驶[/td][/tr]
+[tr][td]PZ_Dead[/td][td]角色已死亡[/td][/tr]
+[tr][td]PZ_Moving[/td][td]正在移动[/td][/tr]
+[/table]
+
+[url=https://github.com/AIRsLight/PZAvatar]项目源码[/url]　·　[url=https://github.com/AIRsLight/PZAvatar/releases]下载 Unity 导出器[/url]　·　[url=https://github.com/AIRsLight/PZAvatar/blob/main/docs/Guide.md]详细使用指南[/url]
+
+Workshop ID: 3868012186
+Mod ID: PZAvatar

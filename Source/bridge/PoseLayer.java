@@ -68,13 +68,14 @@ final class PoseLayer {
     }
     void apply(Rig rig,Matrix4f[] drive,long now){
         MotionPlayer state=rig.motion;
-        int action=state.action,slot=state.useBase()?state.slot:0;
+        boolean timed=(rig.equipment&Hands.ACTION)!=0;
+        int action=state.action,slot=!timed && state.useBase()?state.slot:0;
         if(action==0 && movingSlot(slot) && state.locomotion.size==0 && set.base[slot]==null){
             // Leave the game's already retargeted full-body pose and foot contact intact.
             if(hasGameStride(drive,now))slot=0;
         }else observed=0;
         int requested=action>0?100+action:slot;
-        boolean interrupt=action==0 && (state.combat || state.blocked || state.seated);
+        boolean interrupt=action==0 && (timed || state.combat || state.blocked || state.seated);
         if(mode!=requested || interrupt){
             if(mode==0 && changed==0 && requested!=0)captureStock(rig,drive);
             changed=mode<0 || interrupt?0:now;

@@ -92,8 +92,8 @@ public final class MultiplayerTest {
         SceneData scene=new SceneData();
         var local=(Map<SceneData,Object>)field(pzaview.Main.class,"poses").get(null);
         var remotes=(Map<SceneData,Map<Integer,Object>>)field(pzaview.Main.class,"others").get(null);
-        local.put(scene,ctor.newInstance(here,Set.of(here,coat),ids,count,false,null,null));
-        remotes.put(scene,Map.of(23,ctor.newInstance(there,Set.of(there,top),ids,count,false,held,null)));
+        local.put(scene,ctor.newInstance(here,Set.of(here,coat),ids,count,false,null,null,null));
+        remotes.put(scene,Map.of(23,ctor.newInstance(there,Set.of(there,top),ids,count,false,held,null,null)));
         var ctx=new FrameContext();ctx.scene=scene;
         ctx.viewProjection.ortho(-.59f,.59f,-.59f,.59f,.01f,5).lookAt(0,.49f,-2,0,.49f,0,0,1,0);
         ((Matrix4f)field(FrameContext.class,"plainViewProjection").get(ctx)).set(ctx.viewProjection);

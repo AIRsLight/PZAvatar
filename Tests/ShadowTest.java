@@ -51,7 +51,7 @@ public class ShadowTest {
         var constructor=Class.forName("pzaview.Main$Capture").getDeclaredConstructors()[0];
         constructor.setAccessible(true);
         var captures=(Map<SceneData,Object>)field(Main.class,"poses").get(null);
-        captures.put(scene,constructor.newInstance(body,Set.of(body,coat),ids,ids.size(),true,hand,null));
+        captures.put(scene,constructor.newInstance(body,Set.of(body,coat),ids,ids.size(),true,hand,null,null));
         var draws=scene.models;
         float[] modelValues;
         var bones=BufferUtils.createFloatBuffer(ids.size()*16);

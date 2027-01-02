@@ -148,7 +148,7 @@ namespace ZedAvatar
         void Run(GameObject selected,string path)
         {
             root=selected.transform;
-            report.AppendLine("PZ Avatar 0.8.0 • "+selected.name);
+            report.AppendLine("PZ Avatar 0.8.3 • "+selected.name);
             Init();
             FindAnimations();
             var renderers = root.GetComponentsInChildren<Renderer>(true).Where(r=>CanEnable(r,r.enabled) && Available(r.transform) && !Helper(r)

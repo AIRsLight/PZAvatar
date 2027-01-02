@@ -14,6 +14,7 @@ final class Renderer {
         layout(location=2) in vec2 uv;
         layout(location=3) in ivec4 ids;
         layout(location=4) in vec4 weight;
+        layout(location=5) in vec3 rest;
         uniform sampler2D bones;
         uniform mat4 clip,world,plain,oldClip;
         uniform float depth;
@@ -22,20 +23,25 @@ final class Renderer {
         out vec2 tex;
         out float mask,removed;
         out vec4 motionNow,motionBefore;
+        out vec4 stain;
+        uniform float spineZ;
         mat4 bone(int i,int k) {
             return mat4(texelFetch(bones,ivec2(k,i),0),texelFetch(bones,ivec2(k+1,i),0),
                         texelFetch(bones,ivec2(k+2,i),0),texelFetch(bones,ivec2(k+3,i),0));
         }
         void main(){
             mat4 skin=mat4(0.0),prior=mat4(0.0);
+            vec2 blood=vec2(0.);
             mask=0;removed=0;
             for(int j=0;j<4;j++) if(weight[j]>0){
                 skin+=weight[j]*bone(ids[j],0);
                 if(vp!=0)prior+=weight[j]*bone(ids[j],5);
-                vec2 flags=texelFetch(bones,ivec2(4,ids[j]),0).xy;
+                vec4 flags=texelFetch(bones,ivec2(4,ids[j]),0);
+                blood+=weight[j]*flags.zw;
                 mask+=weight[j]*flags.x;
                 removed=max(removed,flags.y);
             }
+            stain=vec4(rest,mix(blood.x,blood.y,smoothstep(-.011,.011,rest.z-spineZ)));
             mat3 basis=mat3(world*skin);
             vec3 transformed=abs(determinant(basis))>.0000001 ? transpose(inverse(basis))*n : basis*n;
             normal=dot(transformed,transformed)>1e-14 ? normalize(transformed) : vec3(0,1,0);
@@ -70,7 +76,7 @@ final class Renderer {
         uniform vec2 glowControl;
         uniform mat4 clip;
         uniform float cutoff,alpha,lightMin,lightMax;
-        uniform int vp,first,history,surface,writeLayer,overlay;
+        uniform int vp,history,surface,writeLayer,overlay;
         in float removed;
         uniform int lightMode,lampCount;
         uniform int fxLights;
@@ -81,10 +87,51 @@ final class Renderer {
         in vec2 tex;
         in float mask;
         in vec4 motionNow,motionBefore;
+        in vec4 stain;
         layout(location=0) out vec4 diffuse;
         layout(location=1) out vec4 encoded;
         layout(location=2) out vec4 lighting;
         layout(location=3) out vec4 motion;
+        vec3 seed(vec3 cell){
+            vec3 h=fract(cell*vec3(.1031,.1030,.0973));
+            h+=dot(h,h.yxz+33.33);
+            return fract((h.xxy+h.yzz)*h.zyx);
+        }
+        float stainNoise(vec3 p){
+            vec3 k=floor(p),f=fract(p);
+            f=f*f*(3.-2.*f);
+            vec3 a=vec3(1,0,0),b=vec3(0,1,0),c=vec3(0,0,1);
+            return mix(mix(mix(seed(k).x,seed(k+a).x,f.x),mix(seed(k+b).x,seed(k+a+b).x,f.x),f.y),
+                       mix(mix(seed(k+c).x,seed(k+a+c).x,f.x),mix(seed(k+b+c).x,seed(k+a+b+c).x,f.x),f.y),f.z);
+        }
+        float drops(vec3 p,float level,float aa){
+            vec3 rnd=seed(floor(p));
+            vec3 d=fract(p)-(.23+.54*rnd);
+            float r=fract(dot(rnd,vec3(17.,41.,31.)));
+            d.y*=.58+.42*r;
+            float radius=(.035+.18*r)*smoothstep(.04,.70,level+r*.32);
+            float w=clamp(aa,.014,.25);
+            return (1.-smoothstep(radius-w,radius+w,length(d)))*radius/(radius+.36*w);
+        }
+        // The field lives on the original mesh, independent of the camera, UV
+        // islands, skinning, blend shapes and lilToon texture transforms.
+        vec3 splatter(vec3 base,float alphaMask,float pixel){
+            vec3 p=stain.xyz+vec3(.53,.12,.91);
+            float level=clamp(stain.w,0.,1.);
+            float cluster=stainNoise(p*12.7);
+            float edge=stainNoise(p*45.1);
+            float speck=stainNoise(p*132.3);
+            float field=cluster*.54+edge*.32+speck*.14;
+            float threshold=.87-.36*level;
+            float coverage=smoothstep(threshold-.028,threshold+.026,field);
+            float scattered=drops(p*43.+edge*.2,level,pixel*29.);
+            scattered=max(scattered,drops(p*104.+cluster*.4,level,pixel*71.));
+            float splash=scattered*smoothstep(.34,.72,cluster+.22*level);
+            float opacity=max(coverage,splash)*smoothstep(0.,.13,level)*alphaMask;
+            float shade=dot(base,vec3(.25,.6,.15));
+            vec3 pigment=mix(vec3(.23,.024,.026),vec3(.53,.070,.038),clamp(edge+.33*speck-.28*level,0.,1.));
+            return mix(base,pigment*(.61+.56*shade)+.055*base,.93*opacity);
+        }
         vec3 adjust(vec3 rgb){
             if(all(equal(tone,vec4(0,1,1,1))))return rgb;
             rgb=pow(max(rgb,vec3(.000001)),vec3(max(tone.w,.001)));
@@ -274,6 +321,7 @@ final class Renderer {
         }
         void main(){
             vec3 plane=cross(dFdx(position),dFdy(position));
+            float pixel=max(length(dFdx(stain.xyz)),length(dFdy(stain.xyz)));
             vec3 away=vec3(clip[0].z,clip[1].z,clip[2].z);
             vec3 wAxis=vec3(clip[0].w,clip[1].w,clip[2].w);
             vec3 eyeVector=lightMode==2 && dot(wAxis,wAxis)>1e-8 ? cameraPos-position : -away;
@@ -282,7 +330,7 @@ final class Renderer {
             // Use the visible side of thin geometry, including mirrored placements.
             if(lightMode!=0 && dot(plane,v)*dot(plane,toEye)<0.)v=-v;
             vec4 c=texture(art,tex*st.xy+st.zw);
-            if(removed>0. || (first==1 && mask>.24)) discard;
+            if(removed>0.) discard;
             c.a=clamp(c.a*color.a,0.,1.);
             if(surface!=0){
                 if(c.a<=.0001 || (cutoff>=0.0 && c.a<cutoff))discard;
@@ -303,6 +351,8 @@ final class Renderer {
                 return;
             }
             c.rgb=mix(c.rgb,adjust(c.rgb),texture(adjustMask,tex*st.xy+st.zw).r)*color.rgb;
+            if(stain.w>.0001 && surface!=3)
+                c.rgb=splatter(c.rgb,surface==2?smoothstep(.32,.90,c.a):1.,pixel);
             float response;
             vec3 direct=directLight(v,response);
             float soften=smoothstep(.28,.85,mask);
@@ -376,9 +426,50 @@ final class Renderer {
         }
         """;
 
+    // Generate whole-triangle visibility once. Filtering fragments by interpolated
+    // weights left parts of the face and hair visible from inside the head.
+    static BitSet headVertices(ByteBuffer vertices,boolean[] head){
+        var mask=new BitSet();
+        for(int at=0;at<vertices.limit();at+=64){
+            for(int k=0;k<16;k+=4){
+                if(vertices.getFloat(at+48+k)>0 && head[vertices.getInt(at+32+k)]){
+                    mask.set(at/64);
+                    break;
+                }
+            }
+        }
+        return mask;
+    }
+    static IntBuffer withoutHead(ByteBuffer indices,BitSet head){
+        if(head.isEmpty())return null;
+        IntBuffer out=null;
+        for(int j=0;j<indices.limit();j+=12){
+            int a=indices.getInt(j),b=indices.getInt(j+4),c=indices.getInt(j+8);
+            if(head.get(a) || head.get(b) || head.get(c)){
+                if(out==null){
+                    out=BufferUtils.createIntBuffer(indices.remaining()/4);
+                    for(int k=0;k<j;k+=4)out.put(indices.getInt(k));
+                }
+            }else if(out!=null)out.put(a).put(b).put(c);
+        }
+        return out==null?null:out.flip();
+    }
     private static final class Geometry {
-        int vao,vbo;
-        int[] ebo;
+        int vao,vbo,rest;
+        int[] ebo,eyeBuffer,eyeCount;
+        void prepareEye(Pack.Mesh mesh,boolean[] head){
+            var mask=headVertices(mesh.vertices(),head);
+            eyeBuffer=new int[ebo.length];eyeCount=new int[ebo.length];
+            for(int i=0;i<ebo.length;i++){
+                var indices=mesh.parts()[i].indices();
+                var subset=withoutHead(indices,mask);
+                eyeCount[i]=subset==null?indices.remaining()/4:subset.remaining();
+                if(subset==null || !subset.hasRemaining())continue;
+                eyeBuffer[i]=glGenBuffers();
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,eyeBuffer[i]);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER,subset,GL_STATIC_DRAW);
+            }
+        }
         ByteBuffer pixels;
         float[] weights;
         Geometry(Pack.Mesh mesh,FxGraph.Morph[] shapes){
@@ -395,6 +486,16 @@ final class Renderer {
             glVertexAttribPointer(2,2,GL_FLOAT,false,64,24L);
             glVertexAttribIPointer(3,4,GL_INT,64,32L);
             glVertexAttribPointer(4,4,GL_FLOAT,false,64,48L);
+            if(dynamic){
+                var source=mesh.vertices().duplicate().order(ByteOrder.LITTLE_ENDIAN);
+                var points=BufferUtils.createFloatBuffer(source.remaining()/64*3);
+                for(int j=0;j<source.limit();j+=64)
+                    points.put(source.getFloat(j)).put(source.getFloat(j+4)).put(source.getFloat(j+8));
+                rest=glGenBuffers();glBindBuffer(GL_ARRAY_BUFFER,rest);
+                glBufferData(GL_ARRAY_BUFFER,points.flip(),GL_STATIC_DRAW);
+            }
+            glEnableVertexAttribArray(5);
+            glVertexAttribPointer(5,3,GL_FLOAT,false,dynamic?12:64,0L);
             ebo=new int[mesh.parts().length];
             for(int i=0;i<ebo.length;i++){
                 var indices=mesh.parts()[i].indices();
@@ -438,7 +539,9 @@ final class Renderer {
         }
         void dispose(){
             glDeleteVertexArrays(vao);glDeleteBuffers(vbo);
+            if(rest!=0)glDeleteBuffers(rest);
             for(int id:ebo)if(id!=0)glDeleteBuffers(id);
+            if(eyeBuffer!=null)for(int id:eyeBuffer)if(id!=0)glDeleteBuffers(id);
         }
     }
     private Geometry[] geometry;
@@ -729,7 +832,7 @@ final class Renderer {
         }
         int uniformId(String key){return glGetUniformLocation(id,key);}
         void dispose(){glDeleteProgram(id);glDeleteBuffers(buffer);glDeleteVertexArrays(vao);}
-        void draw(Effects effects,Matrix4f projection,Matrix4f model,float depth,float opacity,Lighting lights,boolean vp,Blending blend){
+        void draw(Effects effects,Matrix4f projection,Matrix4f model,float depth,float opacity,Lighting lights,boolean vp,Blending blend,boolean[] hide){
             glDisable(GL_CULL_FACE);glDepthMask(false);glUseProgram(id);
             glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,buffer);
             glUniformMatrix4fv(uniformId("projection"),false,projection.get(uniform));
@@ -741,6 +844,7 @@ final class Renderer {
             int n=0;
             for(int i=0;i<effects.count;i++){
                 var p=effects.sprites[i];var t=p.point;
+                if(hide!=null && hide[source.effects.emitters[p.source].node])continue;
                 if(p.width<=.00001f || !t.isFinite() || t.lengthSquared()>256 || p.rgba[3]<=.001f)continue;
                 float w=mvp.m03()*t.x+mvp.m13()*t.y+mvp.m23()*t.z+mvp.m33();
                 if(w<.0001f)continue;
@@ -812,6 +916,8 @@ final class Renderer {
             // Inventory and light-space passes must not replace the last displayed pose.
             FloatBuffer matrices=h!=null?h.matrices:scratchMatrices;
             matrices.clear();
+            float[] blood=shadow || rig.blood==null?null:rig.blood.stains();
+            glUniform1f(loc("spineZ"),rig.spineZ);
             for(int i=0;i<rig.pose.length;i++){
                 int at=i*36;
                 if(history)matrices.put(at+20,matrices,at,16);
@@ -819,13 +925,15 @@ final class Renderer {
                 if(!history)rig.pose[i].get(at+20,matrices);
                 matrices.put(at+16,rig.head[i]?1:0);
                 matrices.put(at+17,rig.fx!=null && rig.fx.masked[i]?1:0);
+                matrices.put(at+18,blood==null || rig.frontZone[i]<0?0:blood[rig.frontZone[i]]);
+                matrices.put(at+19,blood==null || rig.backZone[i]<0?0:blood[rig.backZone[i]]);
             }
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D,table);
             glTexSubImage2D(GL_TEXTURE_2D,0,0,0,9,rig.pose.length,GL_RGBA,GL_FLOAT,matrices);
             glActiveTexture(GL_TEXTURE0);
             for(int u=0;u<maps.length;u++)glUniform1i(loc(maps[u]),u);
-            glUniform1i(loc("vp"),glass?2:vp?1:0); glUniform1i(loc("first"),first?1:0);
+            glUniform1i(loc("vp"),glass?2:vp?1:0);
             glUniform1f(loc("depth"),depth); glUniform1f(loc("alpha"),alpha);
             glUniform4f(loc("light"),red,green,blue,sky);
             glUniform1i(loc("lightMode"),scene.mode);
@@ -866,14 +974,17 @@ final class Renderer {
                 if(overlay && layer!=2)continue;
                 if(vp && !glass && layer==2)layers=true;
                 int m=item.mesh,slot=item.slot;
+                if(first && rig.headMesh(m))continue;
                 var mesh=source.meshes[m];
                 var shapes=fx==null?null:fx.graph.morphs[m];
                 Geometry g=geometry[m];
                 if(g==null)geometry[m]=g=new Geometry(mesh,shapes);
                 else glBindVertexArray(g.vao);
+                if(first && g.eyeBuffer==null)g.prepareEye(mesh,rig.head);
+                int n=first?g.eyeCount[slot]:item.source.indices().remaining()/4;
+                if(n==0)continue;
                 if(fx!=null)g.apply(mesh,shapes,fx.values);
                 {
-                    var original=item.source;
                     var part=item.effective;
                     int faces=source.v5?part.cull():0;
                     int nextFace=faces==0?0:(mesh.mirrored()!=reverse?-faces:faces);
@@ -895,7 +1006,7 @@ final class Renderer {
                     if(lastWrite!=targetWrite){glDepthMask(targetWrite);lastWrite=targetWrite;}
                     glUniform1i(loc("surface"),source.v5?part.mode():-1);
                     glUniform1i(loc("writeLayer"),layer);
-                    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,g.ebo[slot]);
+                    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,first && g.eyeBuffer[slot]!=0?g.eyeBuffer[slot]:g.ebo[slot]);
                     texture(0,part.texture());
                     texture(7,part.adjustmentMask());
                     if(scene.mode!=Lighting.SHADOW)material(part.toon());
@@ -915,7 +1026,6 @@ final class Renderer {
                         glUniform4fv(loc("st"),part.st());
                         glUniform1f(loc("cutoff"),part.cutoff());
                     }
-                    int n=original.indices().remaining()/4;
                     if(overlay){
                         // Keep the scene's material tag independent of texture alpha. Only
                         // albedo blends. The closest surface owns normals, light and velocity.
@@ -935,7 +1045,7 @@ final class Renderer {
             if(fxScene!=null && fxScene.count>0 && (!vp || glass) && fxScene.actor.allows(Avatars.PARTICLES)){
                 if(sprites==null)sprites=new SpritePass();
                 if(!vp && blending==null)blending=new Blending();
-                sprites.draw(fxScene,clip,world,depth,alpha,scene,vp,blending);
+                sprites.draw(fxScene,clip,world,depth,alpha,scene,vp,blending,first?rig.head:null);
             }
             if(h!=null){
                 h.previous.set(current);h.time=now;h.first=first;

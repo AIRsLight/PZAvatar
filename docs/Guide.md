@@ -1,4 +1,24 @@
-# PZ Avatar 0.8.0 使用指南
+# PZ Avatar 0.8.3 使用指南
+
+## 0.8.3 坐姿、进食和视角切换
+
+- 坐在家具上时，双髋中心逐渐对齐当前原版坐姿。膝盖根据角色腿长弯曲，保持脚踝位置。坐地、乘车和菜单强制动作沿用各自的姿势。
+- Viewpoint 下，左手进食和饮水按动作当前帧计算手腕与物品挂点的相对位置。缺少匹配轨道时沿用游戏提供的挂点。
+- 切换视角或着色器包时，暂时缺少骨骼不会停用已选角色。短暂缺帧时可沿用同一角色最近的有效姿势，完整骨架恢复后继续绘制。
+- 只需更新游戏端，无需重新导出已有角色或动作。
+
+## 0.8.2 服装物理和角色切换
+
+- 使用 PhysBone 内侧碰撞体牵引的服装会跟随关节运动。辅助骨骼保持原有长度，袖口等部件仍可独立摆动。
+- Viewpoint 第三人称在复用场景时也能切换角色。缺少当前骨架记录时，模组会从本机玩家的绘制数据中重新获取骨架。
+- 以上修正只需更新游戏端，已有的角色和动作文件可以继续使用。
+
+## 0.8.1 持物和染血
+
+- 双手近战武器按角色手臂长度和掌宽调整握距。手枪瞄准时，空闲副手接近枪柄才会托枪。进食、饮水、换弹等临时道具随游戏动作切换。
+- 第一人称隐藏本人的头部、头部子节点和受这些骨骼影响的三角形。第三人称、人物预览和投影仍使用完整模型。
+- 血迹跟随 PZ 皮肤和当前穿戴衣物的分部位染血值。同一部位取最大值，换衣和清洗后自动更新。联机时只读取本机已知的外观数据，不额外同步参数。
+- 以上改动只需要更新游戏端。已导出的角色和动作可以继续使用。
 
 ## 无损压缩
 
@@ -41,7 +61,7 @@ Unity 默认勾选 **Tools → PZ Avatar → Compress exports (Deflate)**，适�
 
 - **玩家** 在 Steam 订阅相同的工坊角色包并等下载完成。进入游戏后用 **F8 → 切换 Avatar** 选择角色。支持本版标准目录的纯资源包无需额外启用即可识别。游戏运行期间下载完成时，在切换页面选“刷新”。新订阅的角色不会自动上身。
 - **联机** 两个客户端都需要主模组，服务器需要主模组的中继脚本。双方开启“同步外观”，拥有内容一致的 `.pza` 就能互相看到。无需使用相同盘符、文件名或相同角色。动作请同时分发配套 `.pzam`。混用不同版本的角色文件时，缺包的一方看到原版人物。
-- **服主** 更新主模组到 0.8.0，服务端同步脚本已修正 Base 和默认动作切换后同一角色参数无法继续更新的问题。纯资源包可以由玩家自订阅。要强制分发可按 PZ 规则加入服务器工坊列表。服务端无需解析角色模型。
+- **服主** 将主模组与客户端一起更新到 0.8.3。纯资源包可以由玩家自订阅。要强制分发可按 PZ 规则加入服务器工坊列表。服务端无需解析角色模型。
 - **作者** 使用 [工坊模板、打包脚本和 Lua 注册说明](../Workshop/README.md)。已有角色可直接用 `-Compress` 压缩工坊副本，无需重新导出。要从 Unity 直接导出压缩包，请更新导出器至 0.8.0 或更高版本。
 - 隐私和兼容性沿用原规则。游戏只同步标识和参数，不传模型、安装路径或订阅列表。默认识别使用 SHA-256 校验解压后的完整模型数据，重复内容只展示一次，优先使用私人库里的名称和偏好。动作文件必须和模型匹配。卸载并刷新后，缺失的角色回退到原版。重新订阅同一版本可以恢复选择。同步参数仍限 256 位。
 
@@ -154,17 +174,17 @@ Unity 默认勾选 **Tools → PZ Avatar → Compress exports (Deflate)**，适�
 
 ## 安装与更新
 
-1. 按[快速安装](../README.md#快速安装)启用 **PZ Avatar**。安装时确认 `PZAvatar/42/media/java/client/PZAvatar-0.8.0.jar` 存在。
+1. 按[快速安装](../README.md#快速安装)启用 **PZ Avatar**。安装时确认 `PZAvatar/42/media/java/client/PZAvatar-0.8.3.jar` 存在。
 2. 首次安装时保留空库即可正常进入游戏。私有角色目录为 `%USERPROFILE%\Zomboid\AvatarBridge`。默认文件为 `active.pza`，其他文件可以放在同目录或 `avatars` 子目录。已保存的选择优先于默认文件。
 3. 新增或替换角色后到 F8 左上角刷新列表。需要 Viewpoint 时启用该模组，并开启物品栏角色预览。
-4. 完全重启后，在 `%USERPROFILE%\Zomboid\console.txt` 搜索 `[PZA] v0.8.0`。启用 Viewpoint 时还会出现 `Viewpoint model and inventory adapter active`，进入对应渲染阶段后可见 `Display pose`、`ViewpointInvAvatar preview active` 和 `Avatar shadow pass active`。找不到圆盘时先检查按键冲突、Java 模组授权与 Lua 目录。
+4. 完全重启后，在 `%USERPROFILE%\Zomboid\console.txt` 搜索 `[PZA] v0.8.3`。启用 Viewpoint 时还会出现 `Viewpoint model and inventory adapter active`，进入对应渲染阶段后可见 `Display pose`、`ViewpointInvAvatar preview active` 和 `Avatar shadow pass active`。找不到圆盘时先检查按键冲突、Java 模组授权与 Lua 目录。
 5. 退回 0.6.0 时先停用 `PZAvatar`，还原并启用 `PZAvatarBridge`。需要 Viewpoint 时再启用旧的 `PZAvatarViewpoint`。保留原有角色库和设置，避免新旧模组同时运行。
 
 选择与广播偏好保存在角色目录下的 `selection.txt`、`broadcast.txt`，Saved 参数和快捷槽保存在 `settings/<SHA-256>.properties`。临时参数不会跨角色重载保留。换用内容不同的包会使用独立设置。切回原版可随时停止替换。
 
 ## Unity 导出
 
-1. 将 `PZAvatar-0.8.0.unitypackage` 导入 Unity 工程，或使用 `Unity/Editor` 里的 9 个脚本和 `SurfaceBake.shader`。选择一种安装方式，升级时覆盖相同路径的旧脚本，避免重复定义。只使用现成包无需安装 Unity。
+1. 将 `PZAvatar-0.8.3.unitypackage` 导入 Unity 工程，或使用 `Unity/Editor` 里的脚本和 `SurfaceBake.shader`。选择一种安装方式，升级时覆盖相同路径的旧脚本，避免重复定义。只使用现成包无需安装 Unity。
 2. 将 Prefab 放入场景，选中带有效 Humanoid Animator 的根对象。检查 VRCAvatarDescriptor 的 View Position、FX、Expressions Menu 和 Expressions Parameters。运行 `Tools → PZ Avatar → Export selected avatar...`，选择输出路径。仅更新现有 PZA6 或 PZA7 的动作可用 `Update motions only...`，选择对应的 `.pza`。
 3. 导出器在临时副本上执行 NDMF 构建，优先 VRChat 平台。发现 MA 却缺少 NDMF、编译失败或有未合并的骨架时会中止。没有这些依赖的普通人形角色可以直接处理。导出器不上传任何资源。
 4. 阅读同目录的 `.pza.txt`。核对 MA 数量、眼位、骨骼、物理链、同步位数、材质烘焙及 FX 跳过项。角色包上限 384 MiB，动作包上限 27 MiB、22,000 采样帧，单片段最长 180 秒。纹理最大边长 1024 像素，每顶点最多四个权重。导出可切换服装会增加体积和内存占用。

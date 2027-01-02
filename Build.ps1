@@ -48,6 +48,8 @@ if($Smoke -or $Pack){
     if($LASTEXITCODE -ne 0){throw "Mod descriptor check failed"}
     & $java --enable-native-access=ALL-UNNAMED -cp $cp HookCheck
     if($LASTEXITCODE -ne 0){throw "Hook check failed"}
+    & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.InsideColliderTest @RigPacks
+    if($LASTEXITCODE -ne 0){throw "Inside collider check failed"}
     & jar.exe --create --file "$classes\session.jar" --manifest "$PSScriptRoot\Tests\SessionCheck.mf" -C $tests bridge/SessionCheck.class
     if($LASTEXITCODE -ne 0){throw "Session test harness failed"}
     foreach($mode in 'without','with'){
@@ -118,6 +120,10 @@ if($Pack){
                 if($LASTEXITCODE -ne 0){throw "Native grip test failed"}
                 & $java --enable-native-access=ALL-UNNAMED "-Djava.library.path=$Game;$Game\win64;$Game\jre64\bin" -cp $cp bridge.OrbitTest "$classes\test-home" $Game
                 if($LASTEXITCODE -ne 0){throw "Viewpoint mount test failed"}
+                & $java --enable-native-access=ALL-UNNAMED "-Djava.library.path=$Game;$Game\win64;$Game\jre64\bin" -cp $cp bridge.MealOrbitTest $Game @RigPacks
+                if($LASTEXITCODE -ne 0){throw "Viewpoint meal contact test failed"}
+                & $java --enable-native-access=ALL-UNNAMED "-Djava.library.path=$Game;$Game\win64;$Game\jre64\bin" -cp $cp bridge.SeatMotionTest $Game @RigPacks
+                if($LASTEXITCODE -ne 0){throw "Furniture contact test failed"}
             }finally{Pop-Location}
         }
     }
@@ -126,6 +132,8 @@ if($Pack){
         if($LASTEXITCODE -ne 0){throw "Hand attachment check failed"}
     }
     if($SophinaTests){
+        & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.BloodTest $classes $Pack
+        if($LASTEXITCODE -ne 0){throw "PZ blood rendering check failed"}
         & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.TransparencyTest $Pack
         if($LASTEXITCODE -ne 0){throw "Transparency and sorting check failed"}
         & $java --enable-native-access=ALL-UNNAMED -cp $cp pzaview.InventoryFixture "$classes\test-home" $classes
@@ -143,6 +151,8 @@ if($Pack){
         if($LASTEXITCODE -ne 0){throw "Workshop template check failed"}
         if($ProviderFixtures){
             if($ProviderFixtures.Count -ne 4){throw "Expected two pairs of PZA and PZAM files"}
+            & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.AvatarSwitchTest $classes $ProviderFixtures[0] $ProviderFixtures[2] $ProviderFixtures[1] $ProviderFixtures[3]
+            if($LASTEXITCODE -ne 0){throw "Viewpoint avatar switching failed"}
             & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.ProviderTest $classes @ProviderFixtures
             if($LASTEXITCODE -ne 0){throw "Avatar provider tests failed"}
             & $java --enable-native-access=ALL-UNNAMED -cp $cp bridge.ProviderWireTest $classes @ProviderFixtures $lua @peerFiles

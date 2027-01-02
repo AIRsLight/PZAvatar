@@ -39,10 +39,14 @@ final class Rig {
     final Humanoid humanoid;
     final Hands hands;
     int equipment;
+    boolean furniture;
     MotionPlayer motion;
     Effects effects;
     final PoseLayer layer;
     final boolean[] head;
+    final int[] frontZone,backZone;
+    final float spineZ;
+    Blood blood;
     final Vector3f[] pos,prev;
     final int[] driver,copy;
     final int headId;
@@ -76,12 +80,14 @@ final class Rig {
         pose=new Matrix4f[n];
         drive=new Matrix4f[n];lastDrive=new Matrix4f[n];lastRoot=new Vector3f[n];baseDirection=new Vector3f[n];
         driver=new int[n];copy=new int[n];head=new boolean[n];
+        frontZone=new int[n];backZone=new int[n];
         pos=new Vector3f[n];prev=new Vector3f[n];
         tickPos=new Vector3f[n];tickSpeed=new Vector3f[n];tickRoot=new Vector3f[n];
         Map<String,Integer> primary=new HashMap<>();
         for(int i=0;i<n;i++) if(p.nodes[i].driver().startsWith("Bip01_"))primary.putIfAbsent(p.nodes[i].driver(),i);
         headId=primary.getOrDefault("Bip01_Head",-1);
         if(headId<0 || !primary.containsKey("Bip01_Pelvis"))throw new IllegalArgumentException("Missing Head or Pelvis");
+        spineZ=p.nodes[primary.getOrDefault("Bip01_Spine1",primary.get("Bip01_Pelvis"))].rest().z;
         for(int i=0;i<n;i++){
             Pack.Node node=p.nodes[i];
             String key=node.driver();
@@ -99,7 +105,11 @@ final class Rig {
                     driver[i]=id;
                 }
             }
-            head[i]=i==headId || (copy[i]>=0 && head[copy[i]]);
+            // A merged bone can follow a different driver while still living
+            // under the avatar's head in the original transform hierarchy.
+            head[i]=i==headId || (node.parent()>=0 && head[node.parent()]) || (copy[i]>=0 && head[copy[i]]);
+            frontZone[i]=Blood.region(key,copy[i]>=0?frontZone[copy[i]]:-1);
+            backZone[i]=Blood.rear(frontZone[i]);
         }
         var pivots=map instanceof BodyBinding b?b.pivots:bind;
         hands=new Hands(p,primary,pivots,p.motions==null?null:p.motions.fingers);
@@ -110,15 +120,18 @@ final class Rig {
     void update(FloatBuffer palette,long now){ update(palette,now,identity,0,0,0); }
 
     void update(FloatBuffer palette,long now,Matrix4f model,double ox,double oy,double oz){
+        update(palette,now,model,ox,oy,oz,null);
+    }
+    void update(FloatBuffer palette,long now,Matrix4f model,double ox,double oy,double oz,Main.GripFrame grip){
         double seconds=(now-last)*1e-9;
         boolean reset=last==0 || seconds>.18f || seconds<0;
         last=now;
-        humanoid.solve(palette,drive);
-        humanoid.alignShaft(palette,equipment);
-        hands.update(equipment,now);
+        humanoid.solve(palette,drive,furniture && (motion==null || motion.action==0));
+        humanoid.alignHeld(palette,equipment,grip);
+        hands.update(equipment,now,humanoid.assist());
         if(layer!=null && motion!=null)layer.apply(this,drive,now);
         boolean ownsArms=motion!=null && (motion.action!=0 || motion.useBase() && motion.slot==MotionSet.PRONE);
-        humanoid.grips(drive,ownsArms?equipment&~Hands.SHARED:equipment);
+        humanoid.grips(drive,ownsArms?equipment&~(Hands.SHARED|Hands.PISTOL):equipment);
         // Express the previous frame in the current floating origin, before aligning the camera.
         from.set(previousModel).translateLocal((float)(lastX-ox),(float)(lastY-oy),(float)(lastZ-oz));
         to.set(model);
@@ -192,6 +205,9 @@ final class Rig {
         if(fx!=null && fx.transform[i]!=null)pose[i].mul(fx.transform[i]);
     }
     Vector3f eye(Vector3f dst){return pose[headId].transformPosition(pack.eye,dst);}
+    boolean headMesh(int mesh){
+        return pack.fx!=null && head[pack.fx.meshes[mesh].node];
+    }
 
     private void solve(int i,boolean reset,float dt){
         Pack.Link l=pack.links[i];
@@ -311,13 +327,42 @@ final class Rig {
         }
         float u=clamp(point.sub(d,g).dot(e)/Math.max(1e-12f,e.lengthSquared()),0,1);
         d.fma(u,e);
-        float r=shape.inside()?Math.max(0,shape.radius()-radius):shape.radius()+radius;
+        if(shape.inside()){
+            inside(point,a,d,length,Math.max(0,shape.radius()-radius),g,h);
+            return;
+        }
+        float r=shape.radius()+radius;
         float distance=point.sub(d,h).length();
-        if(shape.inside()?distance>r:distance<r){
+        if(distance<r){
             if(distance<1e-8f)h.set(0,1,0);
             float push=clamp(r-distance,-length*.02f,length*.02f);
             point.fma(push,h.normalize());
         }
+    }
+    // An inside collider can be a moving joint target. Intersect its sphere
+    // with the fixed-length tip sphere instead of capping the pull per tick.
+    static void inside(Vector3f point,Vector3f root,Vector3f center,float length,float radius,
+                       Vector3f direction,Vector3f radial){
+        float distance=center.sub(root,direction).length();
+        if(distance<1e-7f || radius>=distance+length)return;
+        direction.div(distance);
+        if(radius<=Math.abs(distance-length)){
+            // Unreachable target. The closest possible endpoint lies on the axis.
+            point.set(root).fma(length,direction);
+            return;
+        }
+        point.sub(root,radial);
+        if(radial.lengthSquared()<1e-14f)radial.set(direction);
+        radial.normalize();
+        float along=radial.dot(direction);
+        float bound=clamp((length*length+distance*distance-radius*radius)/(2*length*distance),-1,1);
+        if(along>=bound)return;
+        radial.fma(-along,direction);
+        if(radial.lengthSquared()<1e-12f){
+            if(Math.abs(direction.x)<.9f)radial.set(1,0,0);else radial.set(0,1,0);
+            radial.fma(-radial.dot(direction),direction);
+        }
+        point.set(root).fma(length*bound,direction).add(radial.normalize(length*(float)Math.sqrt(1-bound*bound)));
     }
     private static float clamp(float x,float lo,float hi){return Math.max(lo,Math.min(hi,x));}
 }

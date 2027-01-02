@@ -73,6 +73,8 @@ public final class DisplayTest {
         FloatBuffer bones=BufferUtils.createFloatBuffer(count*16);
         for(int i=0;i<count;i++)new Matrix4f().get(i*16,bones);
         var body=new ModelInstance();
+        var player=pzaview.InventoryFixture.fixture(zombie.characters.IsoPlayer.class);
+        body.character=player;
         var coat=new ModelInstance();
         var item=new ModelInstance();
         var attachment=new ModelInstance();attachment.parent=item;
@@ -81,7 +83,7 @@ public final class DisplayTest {
         var capture=Class.forName("pzaview.Main$Capture").getDeclaredConstructors()[0];
         capture.setAccessible(true);
         item.parent=body;
-        Object info=capture.newInstance(body,Set.of(body,coat),ids,count,false,item,null);
+        Object info=capture.newInstance(body,Set.of(body,coat),ids,count,false,item,null,player);
         var poses=(Map<SceneData,Object>)field(pzaview.Main.class,"poses").get(null);
         SceneData scene=new SceneData();
         FrameContext context=new FrameContext();context.scene=scene;
@@ -92,7 +94,7 @@ public final class DisplayTest {
         ModelDraws displayed=draws(body,coat,item,other,0,bones,count);
         float[] values=(float[])field(ModelDraws.class,"values").get(displayed);
         int[] base=(int[])field(ModelDraws.class,"palette").get(displayed);
-        for(int frame=0;frame<48;frame++){
+        for(int frame=0;frame<53;frame++){
             float x=frame<40?frame*.004f:.156f;
             values[68+12]=x;
             if(frame==40)base[1]=-1;
@@ -102,11 +104,18 @@ public final class DisplayTest {
                 var replacement=new ModelInstance();replacement.parent=body;
                 displayed=draws(body,replacement,attachment,other,x,bones,count);
             }
-            if(frame==46){
+            if(frame==46 || frame==48 || frame==50 || frame==52){
                 var newBody=new ModelInstance();
-                var newCoat=new ModelInstance();
-                poses.put(scene,capture.newInstance(newBody,Set.of(newBody,newCoat),ids,count,false,item,null));
-                displayed=draws(newBody,newCoat,item,other,x,bones,count);
+                newBody.character=player;
+                var holster=new ModelInstance();holster.parent=newBody;holster.parentBoneName="Bip01_R_Calf";
+                var held=new ModelInstance();held.parent=newBody;held.parentBoneName=frame==48?"Bip01_Prop1":"Bip01_Prop2";
+                if(frame==48)poses.clear();
+                else poses.put(scene,capture.newInstance(newBody,Set.of(newBody,holster),ids,count,false,null,held,player));
+                displayed=draws(newBody,holster,held,other,x,bones,count);
+                if(frame==46 || frame==50){
+                    ((int[])field(ModelDraws.class,"palette").get(displayed))[1]=-1;
+                    ((int[])field(ModelDraws.class,"shadowPalette").get(displayed))[1]=-1;
+                }
             }
             glClearColor(0,0,0,0);
             glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -116,6 +125,12 @@ public final class DisplayTest {
             check(!pzaview.Main.hidden(displayed,2),"weapon hidden");
             check(!pzaview.Main.hidden(displayed,3),"other passenger hidden");
             pzaview.Main.end();
+            if(frame>=46){
+                pzaview.Main.glassBegin(context);
+                check(pzaview.Main.hidden(displayed,0) && pzaview.Main.hidden(displayed,1),"wardrobe glass leak");
+                check(!pzaview.Main.hidden(displayed,2) && !pzaview.Main.hidden(displayed,3),"gun or passenger hidden in glass");
+                pzaview.Main.glassEnd();
+            }
             read(0);
             int filled=0; double sum=0;
             for(int j=0;j<SIZE*SIZE;j++){
@@ -145,11 +160,14 @@ public final class DisplayTest {
                 check(moved>filled*.6,"motion "+moved+" / "+filled);
             }
         }
-        System.out.printf("PASS: 48 display frames, mean dx %.3f px, largest step error %.3f px, material/light/motion/visibility checks passed%n",step/38,worst);
+        System.out.printf("PASS: 53 display frames including character rebuilds, mean dx %.3f px, largest step error %.3f px, material/light/motion/visibility checks passed%n",step/38,worst);
         item.parentBoneName="Bip01_R_Hand";
-        poses.put(scene,capture.newInstance(body,Set.of(body,coat),ids,count,true,item,null));
+        poses.put(scene,capture.newInstance(body,Set.of(body,coat),ids,count,true,item,null,player));
         var held=draws(body,coat,attachment,other,0,bones,count);
         float[] rigid=(float[])field(ModelDraws.class,"values").get(held);
+        int sphere=68*2+24;
+        Arrays.fill(rigid,sphere,sphere+3,0);
+        rigid[sphere+3]=.008f;
         for(int frame=0;frame<8;frame++){
             int at=68*2+12;
             float original=.01f*frame;
@@ -165,7 +183,14 @@ public final class DisplayTest {
                 .sub(view.eye(new org.joml.Vector3f())).add(view.humanoid.gripDelta[1]);
             var displayedOffset=new org.joml.Vector3f(rigid[at]-original,rigid[at+1],rigid[at+2]);
             check(offset.distance(displayedOffset)<.000002f,"first-person item shift");
+            var frustum=new org.joml.FrustumIntersection(new Matrix4f().ortho(-.011f,.011f,-.011f,.011f,-.011f,.011f)
+                .translate(-offset.x,-offset.y,-offset.z));
+            check(!frustum.testSphere(0,0,0,.008f),"stale gun bounds unexpectedly visible");
+            check(frustum.testSphere(rigid[sphere],rigid[sphere+1],rigid[sphere+2],rigid[sphere+3]),"visible gun culled");
             pzaview.Main.end();
+            var after=new float[4];
+            held.sphere(2,after);
+            check(Arrays.equals(after,new float[]{0,0,0,.008f}),"first-person culling sphere restoration");
             check(rigid[at]==original && rigid[at+1]==0 && rigid[at+2]==0,"first-person item restoration");
         }
         System.out.println("PASS: first-person grip and camera alignment, item-first draws, no glass pass, matrix restoration");

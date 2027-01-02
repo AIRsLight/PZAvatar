@@ -13,6 +13,20 @@ public final class BodyBinding extends AbstractMap<String,Integer> {
     private final Map<String,Integer> ids;
     final Map<String,Vector3f> pivots=new HashMap<>(Rig.bind);
     final Matrix4f propBind=new Matrix4f();
+    private final Matrix4f[] props=new Matrix4f[2];
+    private Matrix4f leftBind;
+
+    public boolean leftSocket(Matrix4f relative){
+        if(leftBind==null)return false;
+        relative.mulLocal(leftBind);
+        return true;
+    }
+
+    public boolean prop(int side,Matrix4f pose){
+        if(props[side]==null)return false;
+        pose.mul(props[side]);
+        return true;
+    }
 
     public static synchronized Map<String,Integer> of(SkinningData skin){
         if(skin.boneOffset==null || skin.boneOffset.isEmpty())return skin.boneIndices;
@@ -27,11 +41,13 @@ public final class BodyBinding extends AbstractMap<String,Integer> {
         ids=skin.boneIndices;
         FloatBuffer values=BufferUtils.createFloatBuffer(16);
         var inverse=new Matrix4f();
-        int prop=ids.getOrDefault("Bip01_Prop1",-1);
-        if(prop>=0 && prop<skin.boneOffset.size() && skin.boneOffset.get(prop)!=null){
+        for(int side=0;side<2;side++){
+            int prop=ids.getOrDefault(side==1?"Bip01_Prop1":"Bip01_Prop2",-1);
+            if(prop<0 || prop>=skin.boneOffset.size() || skin.boneOffset.get(prop)==null)continue;
             skin.boneOffset.get(prop).store(values.clear());
             inverse.setTransposed(values.flip());
-            if(inverse.isFinite() && Math.abs(inverse.determinant3x3())>1e-8f)inverse.invert(propBind);
+            if(inverse.isFinite() && Math.abs(inverse.determinant3x3())>1e-8f)
+                props[side]=inverse.invert(side==1?propBind:new Matrix4f());
         }
         for(var entry:Rig.bind.entrySet()){
             String name=entry.getKey();
@@ -43,6 +59,7 @@ public final class BodyBinding extends AbstractMap<String,Integer> {
             inverse.setTransposed(values.flip());
             if(!inverse.isFinite() || Math.abs(inverse.determinant3x3())<1e-8f)continue;
             var pivot=inverse.invert().getTranslation(new Vector3f());
+            if(name.equals("Bip01_L_Hand"))leftBind=new Matrix4f(inverse);
             // Unweighted prop bones sometimes carry an identity offset.
             if(pivot.isFinite() && pivot.lengthSquared()>1e-6f && pivot.distanceSquared(entry.getValue())<.04f)
                 pivots.put(name,pivot);

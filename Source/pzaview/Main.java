@@ -15,6 +15,8 @@ import viewpoint.platform.GlProgram;
 import viewpoint.render.FrameContext;
 import viewpoint.render.ModelDraws;
 import viewpoint.render.SceneData;
+import zombie.characters.IsoGameCharacter;
+import zombie.characters.IsoPlayer;
 import zombie.core.skinnedmodel.model.*;
 import zombie.core.skinnedmodel.advancedanimation.AnimatedModel;
 import zombie.ui.UI3DModel;
@@ -23,15 +25,21 @@ public final class Main {
     private record Mount(int side,Matrix4f local) {}
     private static final class Capture {
         final ModelInstance body,primary,secondary;
+        final IsoGameCharacter character;
         final Set<ModelInstance> parts;
         final Map<String,Integer> indices;
         final int count;
         final boolean first;
         final Map<ModelInstance,Mount> mounts=new IdentityHashMap<>();
+        private final Matrix4f[] correction=new Matrix4f[2];
+        private Matrix4f meal;
+        bridge.Main.GripFrame grip;
         Capture(ModelInstance body,Set<ModelInstance> parts,Map<String,Integer> indices,int count,
-                boolean first,ModelInstance primary,ModelInstance secondary){
+                boolean first,ModelInstance primary,ModelInstance secondary,IsoGameCharacter character){
             this.body=body;this.parts=parts;this.indices=indices;this.count=count;
             this.first=first;this.primary=primary;this.secondary=secondary;
+            this.character=character;
+            grip=new bridge.Main.GripFrame(character);
         }
         void bind(ModelInstance owner,Matrix4f model,FloatBuffer bones){
             int side=hand(owner);
@@ -42,18 +50,109 @@ public final class Main {
             if(!frame.isFinite() || Math.abs(frame.determinant3x3())<1e-7f)return;
             // Both values are captured before camera interpolation. PZ supplies
             // the rigid object matrix transposed, including the mesh attachment.
-            var local=frame.invert().mul(new Matrix4f(model).transpose());
-            if(local.isFinite() && Math.abs(local.determinant3x3())>1e-9f)mounts.put(owner,new Mount(side,local));
+            frame.invert();
+            boolean root=owner==primary || owner==secondary;
+            var prop=root?relative(frame,bones,side==1?"Bip01_Prop1":"Bip01_Prop2"):null;
+            if(owner==primary && side==1){
+                // Preserve the authored spacing before display-only arm corrections.
+                if(prop!=null)grip=new bridge.Main.GripFrame(grip.equipment(),prop,relative(frame,bones,"Bip01_L_Hand"),grip.furniture());
+            }
+            var local=frame.mul(new Matrix4f(model).transpose());
+            if(!local.isFinite() || Math.abs(local.determinant3x3())<=1e-9f)return;
+            if(root){
+                Matrix4f socket=socket(owner,side,prop);
+                if(socket!=null){
+                    correction[side]=socket.mul(local.invert(),new Matrix4f());
+                    local=socket;
+                }
+            }else if(correction[side]!=null)local.mulLocal(correction[side]);
+            mounts.put(owner,new Mount(side,local));
+        }
+        // A static item's xfrm may still refer to the previous pose. Rebuild
+        // standard prop attachments in the same palette as the wrist.
+        private Matrix4f socket(ModelInstance item,int side,Matrix4f relative){
+            if(item.parent!=body || item.model==null || !item.model.isStatic ||
+                !(indices instanceof bridge.BodyBinding binding))return null;
+            var parent=body.getAttachmentById(item.attachmentNameParent);
+            if(parent==null)parent=body.getAttachmentById(item.parentBoneName);
+            String bone=parent==null?item.parentBoneName:parent.getBone();
+            if(!(side==1?"Bip01_Prop1":"Bip01_Prop2").equals(bone) &&
+                !(parent==null && bridge.Main.propSide(item,indices)==side))return null;
+            Matrix4f socket;
+            if(side==0 && item==secondary && meal!=null)socket=new Matrix4f(meal);
+            else{
+                if(relative==null)return null;
+                socket=new Matrix4f(relative);
+                if(!binding.prop(side,socket))return null;
+            }
+            var offset=new Matrix4f();
+            if(parent!=null)socket.mul(ModelInstanceRenderData.makeAttachmentTransform(parent,offset));
+            var self=item.getAttachmentById(item.attachmentNameSelf);
+            if(self==null)self=item.getAttachmentById(item.parentBoneName);
+            if(self!=null){
+                ModelInstanceRenderData.makeAttachmentTransform(self,offset.identity());
+                if(ModelInstanceRenderData.invertAttachmentSelfTransform)offset.invert();
+                socket.mul(offset);
+            }
+            ModelInstanceRenderData.postMultiplyMeshTransform(socket,item.model.mesh);
+            socket.scale(item.scale);
+            return socket.isFinite() && Math.abs(socket.determinant3x3())>1e-9f?socket:null;
+        }
+        private Matrix4f relative(Matrix4f inverse,FloatBuffer bones,String name){
+            int i=indices.getOrDefault(name,-1);
+            if(i<0 || i>=count || (i+1)*16>bones.limit())return null;
+            var m=new Matrix4f().setTransposed(bones.duplicate().position(i*16)).mulLocal(inverse);
+            return m.isFinite() && Math.abs(m.determinant3x3())>1e-7f?m:null;
+        }
+        void recover(ModelDraws raw,ModelInstance[] owners)throws IllegalAccessException{
+            if((primary==null || mounts.containsKey(primary)) && (secondary==null || mounts.containsKey(secondary)))return;
+            int row=find(owners,body,raw.count());
+            if(row<0)return;
+            int[] palettes=(int[])Fields.base.get(raw);
+            int base=((int[])Fields.original.get(raw))[row];
+            if(base<0)base=palettes[row];
+            if(base<0)return;
+            float[] values=(float[])Fields.values.get(raw);
+            var inverse=new Matrix4f().set(values,row*STRIDE);
+            if(!inverse.isFinite() || Math.abs(inverse.determinant3x3())<1e-7f)return;
+            inverse.invert();
+            // A reused slot may lack ModelInstanceRenderData.xfrm. Recover from
+            // the captured scene, never from the independently blended item row.
+            FloatBuffer source=null;
+            for(int i=0;i<raw.count();i++){
+                var owner=owners[i];
+                if(owner==null || palettes[i]>=0 || mounts.containsKey(owner) || hand(owner)<0)continue;
+                if(source==null){
+                    source=FloatBuffer.allocate(count*16);
+                    expand((float[])Fields.bones.get(raw),base,count,source);
+                }
+                bind(owner,new Matrix4f().set(values,i*STRIDE).mulLocal(inverse).transpose(),source);
+            }
+        }
+        boolean samePlayer(Capture other){
+            return other!=null && (character!=null?character==other.character:body==other.body);
+        }
+        private boolean member(ModelInstance owner){
+            for(int depth=0;owner!=null && depth<32;depth++,owner=owner.parent){
+                if(character!=null && owner.character!=null)return owner.character==character;
+                if(owner==body || parts.contains(owner))return true;
+            }
+            return false;
         }
         boolean owns(ModelInstance owner) {
-            if(owner==null || bridge.Main.held(owner,primary,secondary))return false;
-            for(int depth=0;owner!=null && depth<32;depth++,owner=owner.parent)
-                if(owner==body || parts.contains(owner))return true;
-            return false;
+            return owner!=null && member(owner) && hand(owner)<0;
         }
         int hand(ModelInstance owner){
             Mount mount=mounts.get(owner);
-            return mount==null?bridge.Main.handSide(owner,primary,secondary,indices):mount.side;
+            if(mount!=null)return mount.side;
+            int side=bridge.Main.handSide(owner,primary,secondary,indices);
+            if(side>=0 || character==null)return side;
+            // Newly allocated props can precede the next body snapshot.
+            for(int i=0;owner!=null && i<32;i++,owner=owner.parent){
+                int prop=bridge.Main.propSide(owner,indices);
+                if(prop>=0 && member(owner))return prop;
+            }
+            return -1;
         }
     }
     private static final Map<SceneData,Capture> poses=Collections.synchronizedMap(new WeakHashMap<>());
@@ -67,10 +166,16 @@ public final class Main {
         if(model!=null)for(var e:map.entrySet())if(e.getValue().owns(model) && bridge.Main.enabled(e.getKey()))return e.getKey();
         return -2;
     }
-    private record HeldMove(float[] values,int base,Matrix4f current,Matrix4f previous,Matrix4f target,Matrix4f history){
+    private record HeldMove(float[] values,int base,Matrix4f current,Matrix4f previous,Matrix4f target,Matrix4f history,
+                            Vector3f originalCenter,Vector3f center,float originalRadius,float radius){
         void apply(boolean show){
             (show?target:current).get(values,base);
             (show?history:previous).get(values,base+36);
+            // ModelPass.shown tests this world-space sphere after the avatar
+            // has moved the prop. A stale sphere can cull a visible gun.
+            Vector3f p=show?center:originalCenter;
+            values[base+24]=p.x;values[base+25]=p.y;values[base+26]=p.z;
+            values[base+27]=show?radius:originalRadius;
         }
     }
     private static final List<HeldMove> heldMoves=new ArrayList<>(),heldShadows=new ArrayList<>(),uploadMoves=new ArrayList<>();
@@ -109,7 +214,13 @@ public final class Main {
                 if(prior!=null && prior.frame==drawFrame-1)then=prior.matrix;
             }
             Matrix4f history=new Matrix4f(old).mulLocal(then);
-            var change=new HeldMove(v,at,live,old,target,history);
+            var originalCenter=new Vector3f(v[at+24],v[at+25],v[at+26]);
+            float originalRadius=v[at+27];
+            var center=delta.transformPosition(originalCenter,new Vector3f());
+            var scale=delta.getScale(new Vector3f());
+            float radius=originalRadius*Math.max(scale.x,Math.max(scale.y,scale.z));
+            if(!center.isFinite() || !Float.isFinite(radius))continue;
+            var change=new HeldMove(v,at,live,old,target,history,originalCenter,center,originalRadius,radius);
             changes.add(change);
             change.apply(true);
         }
@@ -286,6 +397,7 @@ public final class Main {
         int row=find(owners,c.body,draws.count());
         if(row<0)row=find(fallback,c.body,Math.min(draws.count(),facingScene.models.count()));
         if(row<0 || ((draws.flags(row)&ModelDraws.SELF)!=0)!=(id<0))return;
+        c.recover(facingScene.models,fallback);
         int base=((int[])Fields.original.get(draws))[row];
         if(base<0)base=((int[])Fields.base.get(draws))[row];
         if(base<0)return;
@@ -294,7 +406,7 @@ public final class Main {
         Matrix4f original=new Matrix4f().set((float[])Fields.values.get(draws),row*STRIDE);
         if(!original.isFinite() || Math.abs(original.determinant3x3())<1e-6f)return;
         Vector3f eye=new Vector3f();
-        if(!bridge.Main.prepose(id,c.indices,casterPose,original,facingScene.originX,facingScene.originY,facingScene.originZ,eye))return;
+        if(!bridge.Main.prepose(id,c.indices,casterPose,original,facingScene.originX,facingScene.originY,facingScene.originZ,eye,c.grip))return;
         Matrix4f placed=new Matrix4f(original);
         if(colour!=null && id==-1 && c.first){
             eye.negate().add(colour.eyeX,colour.eyeY,colour.eyeZ);
@@ -328,8 +440,7 @@ public final class Main {
         replaced.clear();replacedScene=null;inGlass=false;
         bridge.Main.nextDisplay();
         facingScene=scene;
-        caster=scene==null?null:poses.get(scene);
-        if(caster==null && recent())caster=previous;
+        caster=localPose(scene);
         remoteShadow=scene==null?Map.of():others.getOrDefault(scene,Map.of());
         if(pass==null || ((caster==null || !bridge.Main.enabled()) && remoteShadow.isEmpty()))return;
         try{
@@ -436,26 +547,70 @@ public final class Main {
 
     public static void capture(Frame frame,ModelSlotRenderData slot,boolean first) {
         int id=bridge.Main.player(slot);
-        if(id==-2 || slot.modelSlot==null)return;
+        // The user can choose an avatar while Viewpoint is still presenting
+        // a frame captured in vanilla mode. Keep the local binding either way.
+        if(id==-2){
+            if(slot==null || slot.character==null || slot.character!=IsoPlayer.players[0])return;
+            id=-1;
+        }
         try {
-            var body=slot.modelSlot.model;
-            if(body==null || body.model==null || !(body.model.tag instanceof SkinningData skin))return;
+            var root=bridge.Main.body(slot,slot.modelData);
+            if(root==null || !(root.model.tag instanceof SkinningData skin))return;
+            var body=root.modelInstance;
+            var ids=bridge.BodyBinding.of(skin);
+            var primary=bridge.Main.heldRoot(slot.modelData,body,slot.character.primaryHandModel,1,ids);
+            var secondary=bridge.Main.heldRoot(slot.modelData,body,slot.character.secondaryHandModel,0,ids);
             var parts=Collections.newSetFromMap(new IdentityHashMap<ModelInstance,Boolean>());
             for(ModelInstanceRenderData data:slot.modelData)
-                if(data.modelInstance!=null && !bridge.Main.held(data.modelInstance,
-                    slot.character.primaryHandModel,slot.character.secondaryHandModel))parts.add(data.modelInstance);
+                if(data.modelInstance!=null && !bridge.Main.held(data.modelInstance,primary,secondary))parts.add(data.modelInstance);
             if(!parts.contains(body))return;
-            Capture capture=new Capture(body,parts,bridge.BodyBinding.of(skin),skin.numBones(),id<0 && first,
-                slot.character.primaryHandModel,slot.character.secondaryHandModel);
+            Capture capture=new Capture(body,parts,ids,skin.numBones(),id<0 && first,primary,secondary,slot.character);
+            if(secondary!=null && capture.grip.leftAction() && ids instanceof bridge.BodyBinding binding)
+                capture.meal=MealMount.capture(body.animPlayer,binding);
             if(capture.primary!=null || capture.secondary!=null){
-                FloatBuffer source=null;
-                for(var data:slot.modelData)if(data.modelInstance==body){source=data.matrixPalette;break;}
+                FloatBuffer source=root.matrixPalette;
                 if(source!=null)for(var data:slot.modelData)
                     if(data.model!=null && data.model.isStatic)capture.bind(data.modelInstance,data.xfrm,source);
             }
             if(id<0)poses.put(frame.scene,capture);
             else others.computeIfAbsent(frame.scene,k->new java.util.concurrent.ConcurrentHashMap<>()).put(id,capture);
         } catch(RuntimeException | LinkageError e){bridge.Main.fail(id,e);}
+    }
+
+    private static Capture localPose(SceneData scene){
+        if(scene==null || !bridge.Main.enabled())return null;
+        Capture saved=poses.get(scene);
+        var raw=scene.models;
+        var player=bridge.Main.viewPlayer();
+        if(player!=null && raw.count()>0)try{
+            var owners=(ModelInstance[])Fields.instances.get(raw);
+            if(saved!=null && saved.character==player && find(owners,saved.body,raw.count())>=0)return saved;
+            // A retained scene can outlive a model slot or a capture callback.
+            // Recover only the local player's skinned body, never a passenger.
+            for(int i=0;i<raw.count();i++){
+                ModelInstance body=owners[i];
+                if((raw.flags(i)&ModelDraws.SELF)==0 || body==null || body.parent!=null ||
+                   body.character!=player || body.model==null || !(body.model.tag instanceof SkinningData skin) ||
+                   skin.boneIndices==null || !skin.boneIndices.containsKey("Bip01_Pelvis") ||
+                   !skin.boneIndices.containsKey("Bip01_Head"))continue;
+                int base=((int[])Fields.base.get(raw))[i],full=((int[])Fields.original.get(raw))[i];
+                if(base<0 || skin.numBones()<1 || skin.numBones()>512)continue;
+                var ids=bridge.BodyBinding.of(skin);
+                ModelInstance primary=player.primaryHandModel,secondary=player.secondaryHandModel;
+                for(int j=0;j<raw.count();j++){
+                    ModelInstance item=owners[j];
+                    if(item==null || item.parent!=body)continue;
+                    int side=bridge.Main.propSide(item,ids);
+                    if(side==1)primary=item;
+                    if(side==0)secondary=item;
+                }
+                var fresh=new Capture(body,Set.of(body),ids,skin.numBones(),full>=0 && full!=base,primary,secondary,player);
+                poses.put(scene,fresh);
+                return fresh;
+            }
+        }catch(IllegalAccessException ex){shadowError(ex);}
+        if(saved!=null && (player==null || saved.character==player))return saved;
+        return recent() && (player==null || previous.character==player)?previous:null;
     }
 
     @Patch(className="viewpoint.render.ModelPass",methodName="gbuffer")
@@ -471,8 +626,7 @@ public final class Main {
         visible.clear();
         remotePass=others.getOrDefault(context.scene,Map.of());
         showing=attempted=false;
-        current=bridge.Main.enabled()?poses.get(context.scene):null;
-        if(current==null && bridge.Main.enabled() && recent())current=previous;
+        current=caster!=null && facingScene==context.scene && bridge.Main.enabled()?caster:localPose(context.scene);
     }
     public static void end(){worldRecords();resetItems(heldMoves);showing=attempted=false;active=null;current=null;remotePass=Map.of();visible.clear();}
 
@@ -517,7 +671,7 @@ public final class Main {
         try {
             var instances=(ModelInstance[])Fields.instances.get(draws);
             var owner=instances[index];
-            if(owner==null)owner=((ModelInstance[])Fields.instances.get(active.scene.models))[index];
+            if(owner==null && index<active.scene.models.count())owner=((ModelInstance[])Fields.instances.get(active.scene.models))[index];
             if(inGlass){
                 if((draws.flags(index)&ModelDraws.SELF)==0)return remoteOwner(replaced,owner)>=0;
                 Capture saved=replaced.get(-1);
@@ -549,7 +703,7 @@ public final class Main {
             if(!attempted){
                 attempted=true;
                 showing=draw(draws,instances,current,-1);
-                if(!showing && recent() && previous.body==current.body)showing=hold(current);
+                if(!showing && recent() && current.samePlayer(previous))showing=hold(current);
                 if(showing)replaced.put(-1,current);
                 if(!showing && ++missed==1)System.out.println("[PZA] No usable display pose, keeping original model");
             }
@@ -580,7 +734,7 @@ public final class Main {
 
     private static boolean draw(ModelDraws draws,ModelInstance[] owners,Capture c,int player) throws IllegalAccessException {
         int index=find(owners,c.body,draws.count());
-        if(index<0)index=find((ModelInstance[])Fields.instances.get(active.scene.models),c.body,draws.count());
+        if(index<0)index=find((ModelInstance[])Fields.instances.get(active.scene.models),c.body,Math.min(draws.count(),active.scene.models.count()));
         if(index<0 || ((draws.flags(index)&ModelDraws.SELF)!=0)!=(player<0))return false;
         float[] values=(float[])Fields.values.get(draws);
         int at=STRIDE*index, light=at+LIGHT;

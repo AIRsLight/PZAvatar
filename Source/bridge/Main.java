@@ -24,7 +24,7 @@ public final class Main {
 
     public static void main(String[] args){
         failed=false;
-        System.out.println("[PZA] v0.8.0 PZ Avatar ready");
+        System.out.println("[PZA] v0.8.3 PZ Avatar ready");
         Avatars.open(Path.of(System.getProperty("user.home"),"Zomboid","AvatarBridge"),new ModAvatars(ModAvatars::game));
     }
     public static boolean enabled(){return enabled(-1);}
@@ -53,6 +53,33 @@ public final class Main {
         return a==null?-2:a.id;
     }
     public static boolean local(ModelSlotRenderData slot){return player(slot)==-1;}
+    public static IsoPlayer viewPlayer(){
+        Actor a=Avatars.self;
+        IsoPlayer local=IsoPlayer.players[0];
+        if(a!=null && local!=null && a.player!=local)a.player=local;
+        return local;
+    }
+
+    // During an outfit rebuild the slot may already point at the next body.
+    // Select the root from the list the current pass will actually draw.
+    public static ModelInstanceRenderData body(ModelSlotRenderData slot,ModelInstanceRenderDataList items){
+        return body(slot,items,slot.character instanceof IsoPlayer p?Avatars.forPlayer(p):null);
+    }
+    private static ModelInstanceRenderData body(ModelSlotRenderData slot,ModelInstanceRenderDataList items,Actor actor){
+        ModelInstanceRenderData root=null;
+        for(int i=0;i<items.size();i++){
+            var data=items.get(i);
+            var m=data.modelInstance;
+            if(m==null || m.parent!=null || data.model==null || !(data.model.tag instanceof SkinningData skin))continue;
+            if(m.character!=null && m.character!=slot.character)continue;
+            if(skin.boneIndices==null || !skin.boneIndices.containsKey("Bip01_Pelvis") ||
+               !skin.boneIndices.containsKey("Bip01_Head") || skin.numBones()<1 || skin.numBones()>512 ||
+               actor!=null && !actor.asset.pack.fits(skin.boneIndices,skin.numBones()))continue;
+            if(slot.modelSlot!=null && m==slot.modelSlot.model)return data;
+            if(root==null)root=data;
+        }
+        return root;
+    }
 
     @Patch(className="zombie.core.skinnedmodel.model.Model",methodName="DrawSolid")
     public static class Body {
@@ -67,6 +94,31 @@ public final class Main {
         for(int depth=0;model!=null && depth<32;depth++,model=model.parent)
             if(model==primary || model==secondary)return true;
         return false;
+    }
+    public static int propSide(ModelInstance item,Map<String,Integer> ids){
+        if(item==null)return -1;
+        String name=item.parentBoneName;
+        if(name==null || name.isBlank())name=item.attachmentNameParent;
+        if("Bip01_Prop1".equals(name))return 1;
+        if("Bip01_Prop2".equals(name))return 0;
+        if(ids!=null && item.parentBone>=0 && (name==null || name.isBlank())){
+            if(ids.getOrDefault("Bip01_Prop1",-1)==item.parentBone)return 1;
+            if(ids.getOrDefault("Bip01_Prop2",-1)==item.parentBone)return 0;
+        }
+        return -1;
+    }
+    // Timed actions can replace the equipped model before the renderer consumes
+    // the previous slot. The actual prop parent in this list is authoritative.
+    public static ModelInstance heldRoot(ModelInstanceRenderDataList items,ModelInstance body,
+            ModelInstance equipped,int side,Map<String,Integer> ids){
+        ModelInstance root=null;
+        for(int i=0;i<items.size();i++){
+            var item=items.get(i).modelInstance;
+            if(item==null || item==body)continue;
+            if(item==equipped)return item;
+            if(item.parent==body && propSide(item,ids)==side)root=item;
+        }
+        return root!=null?root:equipped;
     }
     public static int handSide(ModelInstance item,ModelInstance primary,ModelInstance secondary,Map<String,Integer> ids){
         for(int n=0;item!=null && n<32;n++,item=item.parent){
@@ -102,12 +154,19 @@ public final class Main {
         out.set(h.item[side]).mul(h.stockHand[side]).mul(local);
         return out.isFinite() && Math.abs(out.determinant3x3())>1e-9f;
     }
+    public record GripFrame(int equipment,Matrix4f prop,Matrix4f support,boolean furniture) {
+        public GripFrame(zombie.characters.IsoGameCharacter p){this(Hands.equipment(p),null,null,onFurniture(p));}
+        public boolean leftAction(){return (equipment&(Hands.ACTION|Hands.LEFT))==(Hands.ACTION|Hands.LEFT);}
+    }
+    private static boolean onFurniture(zombie.characters.IsoGameCharacter p){
+        return p!=null && p.isSittingOnFurniture() && p.getVehicle()==null && !p.isSitOnGround();
+    }
     public static boolean prepose(int id,Map<String,Integer> indices,FloatBuffer palette,Matrix4f location,
-                                  double x,double y,double z,Vector3f eye){
+                                  double x,double y,double z,Vector3f eye,GripFrame grip){
         Actor a=Avatars.actor(id);
         if(failed || a==null || a.failed)return false;
         synchronized(a){
-            prepareView(a,indices,palette,location,x,y,z);
+            if(!prepareView(a,indices,palette,location,x,y,z,grip))return false;
             location.transformPosition(a.view.eye(eye));
             return eye.isFinite();
         }
@@ -139,35 +198,57 @@ public final class Main {
         if(a==null)return false;
         try{
             long now=System.nanoTime();
-            boolean hold=a.iso!=null && now-a.lastIso<750000000L;
-            if(data.modelInstance!=slot.modelSlot.model){
-                int side=handSide(data.modelInstance,p.primaryHandModel,p.secondaryHandModel,hold?a.iso.indices:null);
+            Rig recent=a.lastIso>=a.lastView?a.iso:a.view;
+            if(now-Math.max(a.lastIso,a.lastView)>=750000000L)recent=null;
+            var items=slot.getModelData();
+            var body=body(slot,items,a);
+            // A view change can leave only a partial skeleton in the slot for
+            // one pass. Its root can draw the last pose, never drive a new rig.
+            boolean reuse=body==null;
+            if(reuse && recent!=null){
+                for(var row:items){
+                    var owner=row.modelInstance;
+                    if(owner!=null && owner==slot.modelSlot.model && owner.parent==null && owner.character==p &&
+                       row.model!=null && row.model.tag instanceof SkinningData){body=row;break;}
+                }
+            }
+            if(body==null)return false;
+            if(data!=body){
+                var ids=recent==null?null:recent.indices;
+                int side=handSide(data.modelInstance,p.primaryHandModel,p.secondaryHandModel,ids);
+                if(side<0){
+                    var root=data.modelInstance;
+                    for(int n=0;root!=null && n<32;n++,root=root.parent)if(root.parent==body.modelInstance){
+                        side=propSide(root,ids);break;
+                    }
+                }
                 if(side>=0){
-                    if(hold)placeItem(data,a.iso.humanoid.item[side],slot.finalScale);
+                    if(recent!=null)placeItem(data,recent.humanoid.item[side],slot.finalScale);
                     return false;
                 }
-                if(hold)return true;
-                for(var item:slot.modelData)
-                    if(item.modelInstance==slot.modelSlot.model && item.matrixPalette!=null &&
-                       item.model.tag instanceof SkinningData skin && item.matrixPalette.limit()>=skin.numBones()*16)return true;
-                return false;
+                if(recent!=null)return true;
+                return body.matrixPalette!=null && body.model.tag instanceof SkinningData skin &&
+                    body.matrixPalette.limit()>=skin.numBones()*16;
             }
             synchronized(a){
                 a.advance(now);
-                if(data.matrixPalette!=null && data.model.tag instanceof SkinningData skin && data.matrixPalette.limit()>=skin.numBones()*16){
+                isoPlacement.scaling(-1.5f,1.5f,1.5f).rotateY(slot.animPlayerAngle+(float)Math.PI);
+                if(!reuse && data.matrixPalette!=null && data.model.tag instanceof SkinningData skin && data.matrixPalette.limit()>=skin.numBones()*16){
                     var indices=BodyBinding.of(skin);
                     if(a.iso==null || a.iso.indices!=indices)a.iso=new Rig(a.asset.pack,indices,a.visual());
-                    isoPlacement.scaling(-1.5f,1.5f,1.5f).rotateY(slot.animPlayerAngle+(float)Math.PI);
-                    a.iso.equipment=a.equipment();
+                    a.iso.equipment=Hands.equipment(p);
+                    a.iso.furniture=onFurniture(p);
+                    a.iso.blood=a.blood;
                     a.iso.motion=a.allows(Avatars.ANIMATION)?a.motion:null;
                     a.iso.update(data.matrixPalette,now,isoPlacement,-slot.x,slot.z*2.4494896,-slot.y);
                     a.lastIso=now;
-                }else if(!hold)return false;
+                    recent=a.iso;
+                }else if(recent==null)return false;
                 Core core=Core.getInstance();
                 core.projectionMatrixStack.peek().mul(core.modelViewMatrixStack.peek(),clip);
                 world.scaling(slot.finalScale);
-                a.effects.update(a.iso,isoPlacement,world,-slot.x,slot.z*2.4494896,-slot.y,now);
-                a.asset.renderer.draw(a.iso,clip,world,false,false,data.modelInstance.targetDepth,
+                a.effects.update(recent,isoPlacement,world,-slot.x,slot.z*2.4494896,-slot.y,now);
+                a.asset.renderer.draw(recent,clip,world,false,false,data.modelInstance.targetDepth,
                     slot.alpha,slot.ambientR,slot.ambientG,slot.ambientB,slot.outside?1:0,clip,localLights.local(slot));
             }
             return true;
@@ -175,14 +256,16 @@ public final class Main {
     }
     public static boolean inventory(Map<String,Integer> ids,FloatBuffer palette,Matrix4f projection,float scale){
         Actor a=Avatars.self;
-        if(failed || a==null || a.failed || palette==null || !projection.isFinite() || !Float.isFinite(scale) || scale<=0)return false;
+        if(failed || a==null || a.failed || palette==null || !projection.isFinite() || !Float.isFinite(scale) || scale<=0 ||
+            !a.asset.pack.fits(ids,palette.limit()/16))return false;
         synchronized(a){
             if(a.portrait==null || a.portrait.indices!=ids){
                 a.portrait=new Rig(a.asset.pack,ids,a.fx);portraitFrame=new PortraitFrame();
             }
             long now=System.nanoTime();
             a.advance(now);
-            a.portrait.equipment=a.equipment();
+            a.portrait.equipment=Hands.equipment(a.player);
+            a.portrait.blood=a.blood;
             a.portrait.motion=a.motion;
             a.portrait.update(palette,now);
             Matrix4f framed=portraitFrame.fit(a.portrait,projection,portraitWorld.scaling(scale),now);
@@ -208,26 +291,31 @@ public final class Main {
             }
         }finally{pending.clear();}
     }
-    private static void prepareView(Actor a,Map<String,Integer> indices,FloatBuffer palette,Matrix4f placement,
-                                    double ox,double oy,double oz){
+    private static boolean prepareView(Actor a,Map<String,Integer> indices,FloatBuffer palette,Matrix4f placement,
+                                    double ox,double oy,double oz,GripFrame grip){
+        if(palette==null || !a.asset.pack.fits(indices,palette.limit()/16))return false;
         if(a.view==null || a.view.indices!=indices){
             a.view=new Rig(a.asset.pack,indices,a.visual());a.viewFrame=-1;
         }
         if(display==0 || a.viewFrame!=display){
             long now=System.nanoTime();
             a.advance(now);
-            a.view.equipment=a.equipment();
+            a.view.equipment=grip==null?Hands.equipment(a.player):grip.equipment();
+            a.view.furniture=grip==null?onFurniture(a.player):grip.furniture();
+            a.view.blood=a.blood;
             a.view.motion=a.allows(Avatars.ANIMATION)?a.motion:null;
-            a.view.update(palette,now,placement,ox,oy,oz);
+            a.view.update(palette,now,placement,ox,oy,oz,grip);
+            a.lastView=now;
             a.viewFrame=display;
         }
+        return true;
     }
     public static boolean shadow(int id,Map<String,Integer> indices,FloatBuffer palette,Matrix4f placement,
                                  Matrix4f lightClip,double ox,double oy,double oz){
         Actor a=Avatars.actor(id);
         if(failed || a==null || a.failed || !lightClip.isFinite() || !placement.isFinite())return false;
         synchronized(a){
-            prepareView(a,indices,palette,placement,ox,oy,oz);
+            if(!prepareView(a,indices,palette,placement,ox,oy,oz,null))return false;
             a.asset.renderer.draw(a.view,lightClip,placement,false,false,.5f,1,1,1,1,1,lightClip,depthLights);
         }
         return true;
@@ -242,7 +330,7 @@ public final class Main {
         Actor a=Avatars.actor(id);
         if(failed || a==null || a.failed)return null;
         synchronized(a){
-            prepareView(a,indices,palette,placement,ox,oy,oz);
+            if(!prepareView(a,indices,palette,placement,ox,oy,oz,null))return null;
             Vector3f eye=placement.transformPosition(a.view.eye(new Vector3f()));
             first&=id==-1;
             if(first){

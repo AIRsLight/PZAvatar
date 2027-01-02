@@ -4,10 +4,47 @@ import java.util.*;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import zombie.characters.IsoGameCharacter;
+import zombie.characters.CharacterTimedActions.BaseAction;
+import zombie.inventory.types.HandWeapon;
 
 /** All axes and pivots are in the same bind space as the baked vertices. */
 final class Hands {
-    static final int LEFT=1, RIGHT=2, SHARED=4, SHAFT=8;
+    static final int LEFT=1, RIGHT=2, SHARED=4, SHAFT=8, ACTION=16, PISTOL=32;
+    private static boolean named(String model){return model!=null && !model.isBlank();}
+    static int equipment(IsoGameCharacter p){
+        if(p==null)return 0;
+        var actions=p.getCharacterActions();
+        BaseAction action=null;
+        if(actions!=null)synchronized(actions){
+            if(!actions.isEmpty())action=actions.firstElement();
+        }
+        // A timed action replaces both slots, including deliberately empty hands.
+        // A spoon or fork may itself be a HandWeapon in the inventory.
+        boolean right=named(p.overridePrimaryHandModel),left=named(p.overrideSecondaryHandModel);
+        if(action!=null && action.overrideHandModels){
+            right|=action.getPrimaryHandItem()!=null || named(action.getPrimaryHandMdl());
+            left|=action.getSecondaryHandItem()!=null || named(action.getSecondaryHandMdl());
+            return ACTION|(right?RIGHT:0)|(left?LEFT:0);
+        }
+        boolean hidden=p.isHideWeaponModel() || p.forceNullOverride;
+        boolean hideR=hidden || p.isHideEquippedHandR(),hideL=hidden || p.isHideEquippedHandL();
+        var main=hideR?null:p.getPrimaryHandItem();
+        var off=hideL?null:p.getSecondaryHandItem();
+        boolean shared=main!=null && main==off;
+        if(right || left || p.forceNullOverride){
+            // A partial model override must not recreate the other half of a shared prop.
+            return ACTION|(right || !shared && main!=null?RIGHT:0)|(left || !shared && off!=null?LEFT:0);
+        }
+        int type=0;
+        if(main instanceof HandWeapon w){
+            if(!w.isRanged())type=SHAFT;
+            else if(off==null && p.secondaryHandModel==null && !hideL && p.isAiming())type=PISTOL;
+        }
+        return (main!=null || !hideR && p.primaryHandModel!=null?RIGHT:0) |
+            (off!=null || !hideL && p.secondaryHandModel!=null?LEFT:0) |
+            (shared?SHARED:0) | type;
+    }
     static final class Digit {
         final int node,side;
         final Vector3f pivot;
@@ -148,12 +185,13 @@ final class Hands {
         }
     }
     private static float rad(float deg){return deg*((float)Math.PI/180);}
-    void update(int equipment,long now){
+    void update(int equipment,long now,float assist){
         float dt=(now-last)*1e-9f;
         float alpha=last==0 || dt<0 || dt>.25f?1:1-(float)Math.exp(-dt*28);
         last=now;
         for(int s=0;s<2;s++){
             float target=(equipment&(1<<s))==0?0:1;
+            if(s==0 && (equipment&PISTOL)!=0)target=.78f*assist;
             weight[s]=weight[s]<0?target:weight[s]+(target-weight[s])*alpha;
         }
         for(Digit d:joints){

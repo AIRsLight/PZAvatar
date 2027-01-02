@@ -43,6 +43,7 @@ final class Avatars {
         final Animation fx;
         final MotionPlayer motion;
         final Effects effects;
+        final Blood blood=new Blood();
         private Animation rest;
         boolean allows(int category){return id<0 || Avatars.allowed(category);}
         Animation visual(){
@@ -54,7 +55,7 @@ final class Avatars {
         final String profile;
         final int id;
         Rig iso,view,portrait;
-        long lastIso,viewFrame=-1,updated,seen;
+        long lastIso,lastView,viewFrame=-1,updated,seen;
         boolean failed;
         int saved;
         final int[] quick={-1,-1};
@@ -62,17 +63,6 @@ final class Avatars {
         final boolean[] quickPulse=new boolean[2];
         long saveAt;
         volatile IsoPlayer player;
-        int equipment(){
-            IsoPlayer p=player;
-            if(p==null)return 0;
-            var main=p.getPrimaryHandItem();
-            var off=p.getSecondaryHandItem();
-            boolean both=main!=null && (main==off || p.isItemInBothHands(main));
-            return (main!=null || p.primaryHandModel!=null?Hands.RIGHT:0) |
-                (off!=null || p.secondaryHandModel!=null || both?Hands.LEFT:0) |
-                (both?Hands.SHARED:0) |
-                (main instanceof zombie.inventory.types.HandWeapon w && !w.isRanged()?Hands.SHAFT:0);
-        }
         Actor(Asset asset,int id,String owner){
             this(asset,id,owner,asset.key);
         }
@@ -502,6 +492,7 @@ final class Avatars {
     }
     static synchronized void tick(long now,boolean flush){
         if(self!=null){
+            self.blood.tick(flush?null:IsoPlayer.players[0],now);
             synchronized(self){
                 self.advance(now);
                 if(now>=self.saveAt || flush){save(self);self.saveAt=now+900000000L;}
@@ -510,6 +501,7 @@ final class Avatars {
         snapshots.values().removeIf(s->flush || now-s.seen>18000000000L);
         if(remote.entrySet().removeIf(e->flush || now-e.getValue().seen>18000000000L))retire();
         if(running!=null || !pending.isEmpty())pump();
+        for(var peer:remote.values())peer.blood.tick(peer.player,now);
         if(flush){EffectAudio.stopAll();SceneLights.clear(false);}
         else{
             EffectAudio.tick(self,remote.values(),now);

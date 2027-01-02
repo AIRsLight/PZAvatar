@@ -23,7 +23,7 @@ public class InventoryFixture {
         var f=type.getDeclaredField(name);f.setAccessible(true);return f;
     }
     // Inert fixtures without a game world, streamed mesh or game saves.
-    static <T> T fixture(Class<T> type)throws Exception{
+    public static <T> T fixture(Class<T> type)throws Exception{
         Class<?> factory=Class.forName("sun.reflect.ReflectionFactory");
         Object instance=factory.getMethod("getReflectionFactory").invoke(null);
         Constructor<?> c=(Constructor<?>)factory.getMethod("newConstructorForSerialization",Class.class,Constructor.class)

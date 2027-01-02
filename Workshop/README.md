@@ -1,6 +1,6 @@
 # PZ Avatar 独立工坊角色包
 
-适用于 Build 42.23 和 PZ Avatar 0.8.0。主模组 ID 为 `PZAvatar`，必须安装 ZombieBuddy。角色包与主模组独立发布，只放获得再发行许可的模型、贴图、音效和动作。本工具没有上传或订阅功能。
+适用于 Build 42.23 和 PZ Avatar 0.8.0 及以上版本。主模组 ID 为 `PZAvatar`，必须安装 ZombieBuddy。角色包与主模组独立发布，只放获得再发行许可的模型、贴图、音效和动作。本工具没有上传或订阅功能。
 
 已有资源包继续沿用 `media/PZAvatarBridge/avatars` 及 `PZARegisterAvatar`。如果旧版角色模组手动写了 `require=\PZAvatarBridge`，升级时将它改为 `require=\PZAvatar`。纯资源包可继续省略此依赖。
 
